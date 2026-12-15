@@ -7,14 +7,21 @@ show: where and when, then what it will cost, then who to call.
 from __future__ import annotations
 
 import dataclasses
+import math
 import tkinter as tk
 import webbrowser
 from datetime import date
 
+from typing import Callable
+
 from .. import config
-from . import theme as t
+from . import icons, paint, theme as t
+from .controls import Button, IconButton, Surface, TabStrip, elide, text_width
 from .viewmodel import Row, format_value, unit_name
-from .widgets import Deck, ScrollFrame, TabBar, bind_wheel
+from .widgets import Deck, ScrollFrame, Tooltip
+
+BG = t.BG_PANEL
+CARD = "#0b142c"
 
 TABS = (
     ("overview", "Overview"),
@@ -34,41 +41,85 @@ def _money(value, estimated: bool = False) -> str:
 
 
 class DetailPane(tk.Frame):
-    def __init__(self, parent: tk.Misc, **kw):
-        super().__init__(parent, bg=t.BG, highlightthickness=1,
-                         highlightbackground=t.BORDER, **kw)
+    """The selected show: a header card, tabs, and the tab's body."""
+
+    def __init__(self, parent: tk.Misc, *,
+                 is_favorite: Callable[[str], bool] | None = None,
+                 in_pipeline: Callable[[str], bool] | None = None,
+                 on_favorite: Callable[[Row], None] | None = None,
+                 on_pipeline: Callable[[Row], None] | None = None,
+                 on_email: Callable[[Row], None] | None = None,
+                 on_more: Callable[[Row, tk.Misc], None] | None = None,
+                 **kw):
+        super().__init__(parent, bg=BG, **kw)
         self.row: Row | None = None
+        self.is_favorite = is_favorite or (lambda _k: False)
+        self.in_pipeline = in_pipeline or (lambda _k: False)
+        self.on_favorite = on_favorite
+        self.on_pipeline = on_pipeline
+        self.on_email = on_email
+        self.on_more = on_more
 
-        head = tk.Frame(self, bg=t.BG)
-        head.pack(fill="x")
-        self.title = tk.Label(head, text="No festival selected", bg=t.BG,
-                              fg=t.FG, font=t.UI_TITLE, anchor="w")
-        self.title.pack(side="left", padx=16, pady=(12, 6))
-        self.badge = tk.Label(head, text="", bg=t.BG, fg=t.FG_MUTED,
-                              font=t.UI_SMALL, anchor="w")
-        self.badge.pack(side="left", padx=(4, 0), pady=(12, 6))
+        head = tk.Frame(self, bg=BG)
+        head.pack(fill="x", padx=14, pady=(12, 0))
+        self.thumb = Thumbnail(head, on_heart=self._heart)
+        self.thumb.pack(side="left", anchor="n")
+        self._thumb_shown = True
 
-        self.tabs = TabBar(self, TABS, self._show, bg=t.BG, padx=12, pady=7)
-        self.tabs.pack(fill="x", padx=8)
-        tk.Frame(self, bg=t.BORDER_SOFT, height=1).pack(fill="x")
+        right = tk.Frame(head, bg=BG)
+        right.pack(side="left", fill="both", expand=True, padx=(16, 0))
+        self._right = right
+        top = tk.Frame(right, bg=BG)
+        top.pack(fill="x")
+        titles = tk.Frame(top, bg=BG)
+        titles.pack(side="left", fill="x", expand=True)
+        self.title = tk.Label(titles, text="No festival selected", bg=BG,
+                              fg="#ffffff", font=t.UI_BIG, anchor="w")
+        self.title.pack(anchor="w", fill="x")
+        self.badge = SubTitle(titles)
+        self.badge.pack(anchor="w", fill="x", pady=(2, 0))
 
-        self.deck = Deck(self, bg=t.BG)
-        self.deck.pack(fill="both", expand=True)
+        actions = tk.Frame(top, bg=BG)
+        actions.pack(side="right", anchor="n")
+        self.more_button = IconButton(actions, "more", self._more, size=34)
+        self.more_button.pack(side="right")
+        Tooltip(self.more_button, "More actions")
+        self.bookmark_button = IconButton(actions, "bookmark", self._open_listing,
+                                          size=34)
+        self.bookmark_button.pack(side="right", padx=(0, 8))
+        Tooltip(self.bookmark_button, "Open the listing on festivalnet.com")
+        self.email_button = Button(actions, "Email Promoter", self._email,
+                                   icon="mail", kind="blue", height=34)
+        self.email_button.pack(side="right", padx=(0, 8))
+        self.pipeline_button = Button(actions, "Add to Pipeline", self._pipeline,
+                                      icon="sparkle", kind="purple", height=34)
+        self.pipeline_button.pack(side="right", padx=(0, 10))
+        self.score_box = ScoreBox(actions)
+        self.score_box.pack(side="right", padx=(0, 18))
+
+        self.tabs = TabStrip(right, TABS, self._show, pill=False, height=36,
+                             padx=13)
+        self.tabs.pack(fill="x", pady=(8, 0))
+
+        tk.Frame(self, bg=t.BORDER_SOFT, height=1).pack(fill="x", padx=14)
+        self.deck = Deck(self, bg=BG)
+        self.deck.pack(fill="both", expand=True, padx=6, pady=(4, 8))
         self._bodies: dict[str, ScrollFrame] = {}
         for key, _label in TABS:
             page = self.deck.page(key)
-            body = ScrollFrame(page, bg=t.BG)
+            if key == "overview":
+                self.overview = OverviewCanvas(page)
+                self.overview.pack(fill="both", expand=True)
+                continue
+            body = ScrollFrame(page, bg=BG)
             body.pack(fill="both", expand=True)
             self._bodies[key] = body
+        # The overview is a canvas, not a frame of labels; give it the same
+        # face as the other tabs so callers can ask what is built.
+        self._bodies["overview"] = _CanvasBody(self.overview)
         self.deck.show("overview")
-        # Labels that wrap, with the fraction of the pane's width each one
-        # gets.  Wrapping is driven from here — a label that sets its own
-        # wraplength from its own <Configure> feeds its new size back into
-        # the grid that produced it, and the two never agree.
         self._wrapped: list[tuple[tk.Label, float, int]] = []
         self._last_width = 0
-        # Tabs drawn for the current row.  Only the tab on screen is built
-        # when the selection changes; the others are built if opened.
         self._built: set[str] = set()
         self.bind("<Configure>", self._on_resize)
         self.show_empty()
@@ -78,7 +129,6 @@ class DetailPane(tk.Frame):
         self._apply_wrap(label, fraction, inset)
 
     def _wrap_registrar(self, fraction: float, inset: int = 34):
-        """A ``register`` callback bound to one column width."""
         return lambda label: self._register_wrap(label, fraction, inset)
 
     def _apply_wrap(self, label: tk.Label, fraction: float, inset: int):
@@ -88,10 +138,19 @@ class DetailPane(tk.Frame):
             label.configure(wraplength=wrap)
 
     def _on_resize(self, event):
-        # Only a real change in the pane's own width re-wraps anything.
-        if abs(event.width - self._last_width) < 8:
+        if event.widget is not self or abs(event.width - self._last_width) < 8:
             return
         self._last_width = event.width
+        # A narrow window: drop the poster and tighten the tabs so all of
+        # them stay reachable.
+        narrow = event.width < 1000
+        if narrow and self._thumb_shown:
+            self._thumb_shown = False
+            self.thumb.pack_forget()
+        elif not narrow and not self._thumb_shown:
+            self._thumb_shown = True
+            self.thumb.pack(side="left", anchor="n", before=self._right)
+        self.tabs.set_compact(False, 8 if event.width < 900 else 13)
         for label, fraction, inset in self._wrapped:
             self._apply_wrap(label, fraction, inset)
 
@@ -104,17 +163,64 @@ class DetailPane(tk.Frame):
         event = row.event
         self.title.configure(text=event.name)
         where = ", ".join(x for x in (event.city, event.state) if x)
-        self.badge.configure(text=f"— {where}  ·  {row.text('dates')}")
+        self.badge.set(where, row.text("dates"))
+        self.score_box.set(row.text("overall"))
+        self.thumb.set_row(row, self.is_favorite(row.key))
+        self.refresh_actions()
+        for button in (self.email_button, self.pipeline_button,
+                       self.bookmark_button, self.more_button):
+            button.set_enabled(True)
         self._render()
+
+    def refresh_actions(self):
+        """Re-read the favourite and pipeline state of the shown row."""
+        if self.row is None:
+            return
+        self.thumb.set_favorite(self.is_favorite(self.row.key))
+        if self.in_pipeline(self.row.key):
+            self.pipeline_button.configure_text("In Pipeline", icon="check")
+        else:
+            self.pipeline_button.configure_text("Add to Pipeline", icon="sparkle")
 
     def show_empty(self):
         self.title.configure(text="No festival selected")
-        self.badge.configure(text="— pick a row above to see everything "
-                                  "the scraper found")
+        self.badge.set("", "pick a row above to see everything the scraper found")
+        self.score_box.set("—")
+        self.thumb.set_row(None, False)
+        for button in (self.email_button, self.pipeline_button,
+                       self.bookmark_button, self.more_button):
+            button.set_enabled(False)
         self._built.clear()
-        for body in self._bodies.values():
+        self.overview.set_row(None)
+        for key, body in self._bodies.items():
+            if key == "overview":
+                continue
             for child in body.body.winfo_children():
                 child.destroy()
+
+    # -- actions -------------------------------------------------------
+    def _heart(self):
+        if self.row is not None and self.on_favorite:
+            self.on_favorite(self.row)
+            self.refresh_actions()
+
+    def _pipeline(self):
+        if self.row is not None and self.on_pipeline:
+            self.on_pipeline(self.row)
+            self.refresh_actions()
+
+    def _email(self):
+        if self.row is not None and self.on_email:
+            self.on_email(self.row)
+            self.refresh_actions()
+
+    def _open_listing(self):
+        if self.row is not None and self.row.event.url:
+            webbrowser.open(self.row.event.url)
+
+    def _more(self):
+        if self.row is not None and self.on_more:
+            self.on_more(self.row, self.more_button)
 
     # -- rendering -----------------------------------------------------
     def _show(self, key: str):
@@ -127,7 +233,10 @@ class DetailPane(tk.Frame):
         self._wrapped.clear()
         self._last_width = self.winfo_width()
         self._built.clear()
+        self.overview.set_row(None)
         for key, _label in TABS:
+            if key == "overview":
+                continue
             for child in self._bodies[key].body.winfo_children():
                 child.destroy()
         self._show(self.tabs.active)
@@ -136,72 +245,12 @@ class DetailPane(tk.Frame):
         if key in self._built:
             return
         self._built.add(key)
+        if key == "overview":
+            self.overview.set_row(self.row)
+            return
         body = self._bodies[key].body
         getattr(self, f"_build_{key}")(body)
         self._bodies[key].bind_wheel_to(body)
-
-    # -- individual tabs -----------------------------------------------
-    def _build_overview(self, parent: tk.Frame):
-        row, event, breakdown = self.row, self.row.event, self.row.breakdown
-        grid = tk.Frame(parent, bg=t.BG)
-        grid.pack(fill="both", expand=True, padx=16, pady=12)
-        for index, weight in enumerate((0, 1, 1, 1)):
-            grid.columnconfigure(index, weight=weight, uniform="detail")
-
-        left = tk.Frame(grid, bg=t.BG)
-        left.grid(row=0, column=0, sticky="nw", padx=(0, 24))
-        _fields(left, [
-            ("Location", ", ".join(x for x in (event.city, event.state) if x) or "—"),
-            ("Dates", row.text("dates")),
-            ("Event Type", row.get("category")),
-            ("Attendance", row.text("attendance")),
-            ("Exhibitors", row.text("exhibitors")),
-            ("Admission", event.admission or "—"),
-            ("Juried", event.juried or "—"),
-            ("Drive time", row.text("drive_hours")),
-            ("Booth fee", _money(breakdown.booth_fee, breakdown.booth_fee_estimated)),
-            ("Est. revenue", _money(breakdown.gross_revenue)),
-            ("Est. profit", _money(breakdown.est_profit)),
-            ("Overall score", row.text("overall")),
-        ])
-        _link(left, "Open listing on festivalnet.com", event.url)
-
-        middle = tk.Frame(grid, bg=t.BG)
-        middle.grid(row=0, column=1, sticky="nsew", padx=(0, 16))
-        quarter = self._wrap_registrar(0.25)
-        _textbox(middle, "Description", event.description or
-                 "This listing published no description.", register=quarter)
-        notes = list(breakdown.notes)
-        if event.unconfirmed_date:
-            notes.append("the listing's dates are marked unconfirmed")
-        if event.stale_listing:
-            notes.append("the listing looks stale — verify it is running")
-        _textbox(middle, "Notes",
-                 "\n".join(f"• {n}" for n in notes) or "No caveats on this one.",
-                 register=quarter)
-
-        right = tk.Frame(grid, bg=t.BG)
-        right.grid(row=0, column=2, sticky="nsew", padx=(0, 16))
-        days = event.open_dates()
-        schedule = [f"{d:%a %b} {d.day}" for d in days[:8]]
-        if len(days) > 8:
-            schedule.append(f"…and {len(days) - 8} more")
-        _list_card(right, "Show days you would work",
-                   schedule or ["Dates not published"], register=quarter)
-
-        far_right = tk.Frame(grid, bg=t.BG)
-        far_right.grid(row=0, column=3, sticky="nsew")
-        unit = unit_name()
-        _list_card(far_right, "Money at a glance", [
-            f"Booth fee: {_money(breakdown.booth_fee, breakdown.booth_fee_estimated)}",
-            f"Travel + lodging: {_money(breakdown.total_cost - breakdown.booth_fee)}",
-            f"Out of pocket: {_money(breakdown.total_cost)}",
-            f"Gross revenue: {_money(breakdown.gross_revenue)}",
-            f"Cost of goods: {_money(breakdown.cogs)}",
-            f"Profit: {_money(breakdown.est_profit)}",
-            f"Return per dollar: {breakdown.roi:,.2f}",
-            f"{unit.capitalize()}s sold (est.): {breakdown.jars_sold:,.0f}",
-        ], register=quarter)
 
     def _build_schedule(self, parent: tk.Frame):
         event = self.row.event
@@ -209,7 +258,7 @@ class DetailPane(tk.Frame):
         open_days = event.open_dates()
         weekdays = event.open_weekdays()
         names = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-        body = tk.Frame(parent, bg=t.BG)
+        body = tk.Frame(parent, bg=BG)
         body.pack(fill="both", expand=True, padx=16, pady=12)
         _fields(body, [
             ("Start", _date(event.start_date)),
@@ -230,7 +279,7 @@ class DetailPane(tk.Frame):
 
     def _build_venue(self, parent: tk.Frame):
         event = self.row.event
-        body = tk.Frame(parent, bg=t.BG)
+        body = tk.Frame(parent, bg=BG)
         body.pack(fill="both", expand=True, padx=16, pady=12)
         _fields(body, [
             ("Venue", event.venue or "—"),
@@ -253,13 +302,13 @@ class DetailPane(tk.Frame):
     def _build_financials(self, parent: tk.Frame):
         b = self.row.breakdown
         unit = unit_name()
-        body = tk.Frame(parent, bg=t.BG)
+        body = tk.Frame(parent, bg=BG)
         body.pack(fill="both", expand=True, padx=16, pady=12)
-        columns = tk.Frame(body, bg=t.BG)
+        columns = tk.Frame(body, bg=BG)
         columns.pack(fill="both", expand=True)
-        left = tk.Frame(columns, bg=t.BG)
+        left = tk.Frame(columns, bg=BG)
         left.pack(side="left", anchor="n", padx=(0, 40))
-        right = tk.Frame(columns, bg=t.BG)
+        right = tk.Frame(columns, bg=BG)
         right.pack(side="left", anchor="n")
         _fields(left, [
             ("Attendance used", format_value("int", b.est_attendance)
@@ -289,7 +338,7 @@ class DetailPane(tk.Frame):
 
     def _build_fees(self, parent: tk.Frame):
         event, b = self.row.event, self.row.breakdown
-        body = tk.Frame(parent, bg=t.BG)
+        body = tk.Frame(parent, bg=BG)
         body.pack(fill="both", expand=True, padx=16, pady=12)
         _fields(body, [
             ("Booth fee used", _money(b.booth_fee, b.booth_fee_estimated)),
@@ -313,7 +362,7 @@ class DetailPane(tk.Frame):
 
     def _build_contact(self, parent: tk.Frame):
         event = self.row.event
-        body = tk.Frame(parent, bg=t.BG)
+        body = tk.Frame(parent, bg=BG)
         body.pack(fill="both", expand=True, padx=16, pady=12)
         _fields(body, [
             ("Promoter", event.promoter or "—"),
@@ -332,7 +381,7 @@ class DetailPane(tk.Frame):
 
     def _build_notes(self, parent: tk.Frame):
         b, event = self.row.breakdown, self.row.event
-        body = tk.Frame(parent, bg=t.BG)
+        body = tk.Frame(parent, bg=BG)
         body.pack(fill="both", expand=True, padx=16, pady=12)
         notes = list(b.notes)
         if event.unconfirmed_date:
@@ -352,7 +401,7 @@ class DetailPane(tk.Frame):
                  "negative and sinks.")
 
     def _build_raw(self, parent: tk.Frame):
-        body = tk.Frame(parent, bg=t.BG)
+        body = tk.Frame(parent, bg=BG)
         body.pack(fill="both", expand=True, padx=16, pady=12)
         pairs = []
         for field in dataclasses.fields(self.row.event):
@@ -393,35 +442,35 @@ def _date(value: date | None) -> str:
 
 def _fields(parent: tk.Misc, pairs, *, title: str | None = None,
             columns: int = 1, pady=(0, 0)) -> tk.Frame:
-    holder = tk.Frame(parent, bg=t.BG)
+    holder = tk.Frame(parent, bg=BG)
     holder.pack(fill="x", anchor="nw", pady=pady)
     if title:
-        tk.Label(holder, text=title, bg=t.BG, fg=t.FG_DIM,
+        tk.Label(holder, text=title, bg=BG, fg=t.FG_DIM,
                  font=t.UI_TINY_BOLD, anchor="w").pack(anchor="w", pady=(0, 6))
-    grid = tk.Frame(holder, bg=t.BG)
+    grid = tk.Frame(holder, bg=BG)
     grid.pack(fill="x", anchor="nw")
     per_column = -(-len(pairs) // columns)
     for index, (label, value) in enumerate(pairs):
         column = index // per_column if columns > 1 else 0
         line = index % per_column if columns > 1 else index
-        tk.Label(grid, text=label, bg=t.BG, fg=t.FG_MUTED, font=t.UI_SMALL,
+        tk.Label(grid, text=label, bg=BG, fg=t.FG_MUTED, font=t.UI_SMALL,
                  anchor="w").grid(row=line, column=column * 2, sticky="w",
                                   padx=(0, 12), pady=1)
-        tk.Label(grid, text=value, bg=t.BG, fg=t.FG, font=t.UI_SMALL,
+        tk.Label(grid, text=value, bg=BG, fg=t.FG, font=t.UI_SMALL,
                  anchor="w", justify="left", wraplength=210).grid(
             row=line, column=column * 2 + 1, sticky="w", padx=(0, 28), pady=1)
     return holder
 
 
 def _textbox(parent: tk.Misc, title: str, text: str, register=None) -> tk.Frame:
-    holder = tk.Frame(parent, bg=t.BG)
+    holder = tk.Frame(parent, bg=BG)
     holder.pack(fill="x", anchor="nw", pady=(0, 12))
-    tk.Label(holder, text=title, bg=t.BG, fg=t.FG_DIM, font=t.UI_TINY_BOLD,
+    tk.Label(holder, text=title, bg=BG, fg=t.FG_DIM, font=t.UI_TINY_BOLD,
              anchor="w").pack(anchor="w", pady=(0, 5))
-    box = tk.Frame(holder, bg=t.BG_CARD, highlightthickness=1,
+    box = tk.Frame(holder, bg=CARD, highlightthickness=1,
                    highlightbackground=t.BORDER)
     box.pack(fill="x")
-    label = tk.Label(box, text=text, bg=t.BG_CARD, fg=t.FG, font=t.UI_SMALL,
+    label = tk.Label(box, text=text, bg=CARD, fg=t.FG, font=t.UI_SMALL,
                      anchor="nw", justify="left", wraplength=260)
     label.pack(fill="x", padx=10, pady=8)
     if register:
@@ -431,21 +480,21 @@ def _textbox(parent: tk.Misc, title: str, text: str, register=None) -> tk.Frame:
 
 def _list_card(parent: tk.Misc, title: str, items, pady=(0, 12),
                register=None) -> tk.Frame:
-    holder = tk.Frame(parent, bg=t.BG)
+    holder = tk.Frame(parent, bg=BG)
     holder.pack(fill="x", anchor="nw", pady=pady)
-    tk.Label(holder, text=title, bg=t.BG, fg=t.FG_DIM, font=t.UI_TINY_BOLD,
+    tk.Label(holder, text=title, bg=BG, fg=t.FG_DIM, font=t.UI_TINY_BOLD,
              anchor="w").pack(anchor="w", pady=(0, 5))
-    box = tk.Frame(holder, bg=t.BG_CARD, highlightthickness=1,
+    box = tk.Frame(holder, bg=CARD, highlightthickness=1,
                    highlightbackground=t.BORDER)
     box.pack(fill="x")
-    inner = tk.Frame(box, bg=t.BG_CARD)
+    inner = tk.Frame(box, bg=CARD)
     inner.pack(fill="x", padx=10, pady=8)
     for item in items:
-        line = tk.Frame(inner, bg=t.BG_CARD)
+        line = tk.Frame(inner, bg=CARD)
         line.pack(fill="x", pady=1)
-        tk.Label(line, text="•", bg=t.BG_CARD, fg=t.ACCENT_TEXT,
+        tk.Label(line, text="•", bg=CARD, fg=t.ACCENT_TEXT,
                  font=t.UI_SMALL).pack(side="left", padx=(0, 6), anchor="n")
-        text = tk.Label(line, text=item, bg=t.BG_CARD, fg=t.FG,
+        text = tk.Label(line, text=item, bg=CARD, fg=t.FG,
                         font=t.UI_SMALL, anchor="w", justify="left",
                         wraplength=240)
         text.pack(side="left", fill="x", expand=True)
@@ -455,7 +504,7 @@ def _list_card(parent: tk.Misc, title: str, items, pady=(0, 12),
 
 
 def _link(parent: tk.Misc, text: str, url: str) -> tk.Label:
-    label = tk.Label(parent, text=text, bg=t.BG, fg=t.ACCENT_TEXT,
+    label = tk.Label(parent, text=text, bg=BG, fg=t.ACCENT_TEXT,
                      font=t.UI_SMALL, cursor="hand2", anchor="w")
     label.pack(anchor="w", pady=(8, 0))
     label.bind("<Button-1>", lambda _e: webbrowser.open(url))
@@ -466,7 +515,358 @@ def _link(parent: tk.Misc, text: str, url: str) -> tk.Label:
 
 
 def _note(parent: tk.Misc, text: str) -> tk.Label:
-    label = tk.Label(parent, text=text, bg=t.BG, fg=t.FG_DIM, font=t.UI_SMALL,
+    label = tk.Label(parent, text=text, bg=BG, fg=t.FG_DIM, font=t.UI_SMALL,
                      anchor="w", justify="left", wraplength=520)
     label.pack(anchor="w", pady=(12, 0))
     return label
+
+
+CARD = "#0b142c"
+
+
+class _CanvasBody:
+    """Lets the overview canvas stand where the other tabs' ScrollFrames do."""
+
+    def __init__(self, canvas: tk.Canvas):
+        self.body = canvas
+        self.canvas = canvas
+
+    def bind_wheel_to(self, _widget):
+        pass
+
+
+class SubTitle(Surface):
+    """"📍 Steubenville, OH  •  Dec 5 – 27, 2026" under the title."""
+
+    def __init__(self, parent: tk.Misc, **kw):
+        super().__init__(parent, height=22, **kw)
+        self.where = ""
+        self.when = ""
+
+    def set(self, where: str, when: str):
+        self.where, self.when = where, when
+        self.paint()
+
+    def paint(self):
+        self.delete("all")
+        x = 0
+        cy = self.h / 2
+        if self.where:
+            icons.draw(self, "pin", x, cy - 8, 16, t.AMBER, 1.6)
+            x += 22
+            self.create_text(x, cy, text=self.where, fill=t.FG_HEADING,
+                             font=t.UI, anchor="w")
+            x += text_width(t.UI, self.where) + 12
+            self.create_text(x, cy, text="•", fill=t.FG_DIM, font=t.UI,
+                             anchor="w")
+            x += 16
+        self.create_text(x, cy, text=self.when, fill=t.FG_HEADING if self.where
+                         else t.FG_DIM, font=t.UI, anchor="w")
+
+    # Tests and older callers read the sub-title like a label.
+    def cget(self, key):
+        if key == "text":
+            return f"{self.where} · {self.when}" if self.where else self.when
+        return super().cget(key)
+
+
+class ScoreBox(Surface):
+    """The green "Overall Score 95.6" box."""
+
+    def __init__(self, parent: tk.Misc, **kw):
+        super().__init__(parent, width=96, height=54, **kw)
+        self.value = "—"
+
+    def set(self, value: str):
+        if value != self.value:
+            self.value = value
+            self.paint()
+
+    def paint(self):
+        self.delete("all")
+        w, h = self.w, self.h
+        paint.place(self, 0, 0, w, h, 8, ("#0b3a2a", "#08261f"),
+                    border="#2fd67b")
+        self.create_text(w / 2, 13, text="Overall Score", fill="#c8f7dc",
+                         font=t.UI_TINY)
+        self.create_text(w / 2, 34, text=self.value, fill=t.GREEN,
+                         font=t.UI_SCORE)
+
+
+class Thumbnail(Surface):
+    """A drawn poster for the show: there are no photos to show.
+
+    Night sky, string lights and a tent or a tree, tinted by the event
+    type and varied per show so neighbouring rows don't look identical.
+    """
+
+    W, H = 168, 88
+
+    def __init__(self, parent: tk.Misc, on_heart=None, **kw):
+        super().__init__(parent, width=self.W, height=self.H, **kw)
+        self.row: Row | None = None
+        self.favorite = False
+        self.on_heart = on_heart
+        self.bind("<Button-1>", self._click)
+
+    def set_row(self, row: Row | None, favorite: bool):
+        self.row = row
+        self.favorite = favorite
+        self.paint()
+
+    def set_favorite(self, favorite: bool):
+        if favorite != self.favorite:
+            self.favorite = favorite
+            self.paint()
+
+    def _click(self, event):
+        if self.row is not None and event.x > self.W - 34 and event.y < 34:
+            if self.on_heart:
+                self.on_heart()
+
+    def paint(self):
+        self.delete("all")
+        w, h = self.W, self.H
+        if self.row is None:
+            paint.place(self, 0, 0, w, h, 10, ("#111a38", "#0b1228"),
+                        border=t.BORDER)
+            icons.draw(self, "festival", w / 2 - 18, h / 2 - 18, 36,
+                       t.FG_DIM, 1.6)
+            return
+        key = (self.row.get("category_key") or "") + " " + \
+            (self.row.get("category") or "")
+        seed = sum(ord(c) for c in self.row.key) % 97
+        holiday = "holiday" in key.lower() or "christmas" in \
+            self.row.event.name.lower()
+        sky = ("#1b2b6b", "#0a1030") if holiday else \
+            (paint.mix("#3a1f6e", "#123a6e", (seed % 10) / 10), "#0b0f26")
+        paint.place(self, 0, 0, w, h, 10, sky, border="#3a4a8a", vertical=True)
+        # string lights
+        import random
+        rnd = random.Random(seed)
+        lights = ("#ffd166", "#ff6b9a", "#7bd3ff", "#9dff8a", "#ffb057")
+        for i in range(14):
+            x = 8 + i * (w - 16) / 13
+            y = 14 + 6 * math.sin(i / 13 * math.pi) + rnd.uniform(-1, 1)
+            color = lights[i % len(lights)]
+            self.create_oval(x - 1.8, y - 1.8, x + 1.8, y + 1.8, fill=color,
+                             outline="")
+        ground = h - 18
+        self.create_rectangle(2, ground, w - 2, h - 3, fill="#0d1838",
+                              outline="")
+        if holiday:
+            # a lit tree
+            cx = w / 2 + rnd.uniform(-10, 10)
+            self.create_polygon(cx, 22, cx - 22, ground, cx + 22, ground,
+                                fill="#1f7a4a", outline="")
+            self.create_polygon(cx, 30, cx - 16, ground - 14, cx + 16,
+                                ground - 14, fill="#2aa063", outline="")
+            for i in range(16):
+                yy = rnd.uniform(30, ground - 4)
+                span = (yy - 22) / (ground - 22) * 20
+                xx = cx + rnd.uniform(-span, span)
+                self.create_oval(xx - 1.5, yy - 1.5, xx + 1.5, yy + 1.5,
+                                 fill=lights[i % len(lights)], outline="")
+            self.create_text(cx, 20, text="★", fill="#ffd166", font=t.UI_BOLD)
+        # market tents either side
+        for base, tint in ((14, "#c2415f"), (w - 64, "#3b6df6")):
+            self.create_polygon(base, ground, base + 25, ground - 24, base + 50,
+                                ground, fill=tint, outline="")
+            self.create_rectangle(base + 4, ground - 2, base + 46, ground + 8,
+                                  fill=paint.mix(tint, "#000000", 0.35),
+                                  outline="")
+        # heart
+        hx, hy = w - 30, 6
+        self.create_image(hx, hy, anchor="nw", image=paint.rounded(
+            self, 24, 24, 12, "#0a1226", border="#ffffff", fill_alpha=0.55))
+        icons.draw(self, "heart-filled" if self.favorite else "heart",
+                   hx + 5, hy + 5, 14,
+                   "#ff5d8a" if self.favorite else "#ffffff", 1.5)
+
+
+FIELD_ICONS = (
+    ("Location", "pin", "#a78bfa"),
+    ("Dates", "calendar", "#5aa8ff"),
+    ("Event Type", "ticket", "#ff9a5a"),
+    ("Attendance", "people", "#c77dff"),
+    ("Exhibitors", "building", "#8f7dff"),
+    ("Admission", "ticket", "#ffd166"),
+    ("Juried", "scale", "#7fb2ff"),
+    ("Drive Time", "car", "#7fb2ff"),
+)
+
+MONEY_ICONS = ("ticket", "car", "dollar", "trending", "store")
+
+
+class OverviewCanvas(Surface):
+    """The Overview tab, drawn in one canvas: facts, description, show
+    days and the money.  Labels would cost ~40 widgets per click."""
+
+    def __init__(self, parent: tk.Misc, **kw):
+        super().__init__(parent, bg=BG, **kw)
+        self.row: Row | None = None
+
+    def set_row(self, row: Row | None):
+        self.row = row
+        self.paint()
+
+    def winfo_children(self):              # "is anything built?"
+        return [self] if self.row is not None else []
+
+    def paint(self):
+        self.delete("all")
+        row = self.row
+        if row is None:
+            return
+        w, h = self.w, self.h
+        event, b = row.event, row.breakdown
+        pad = 12
+        fractions = (0.25, 0.33, 0.16, 0.26)
+        xs = [pad]
+        for f in fractions[:-1]:
+            xs.append(xs[-1] + (w - 2 * pad) * f)
+        widths = [(w - 2 * pad) * f for f in fractions]
+        top = 10
+        bottom = h - 6
+
+        # 1. the facts
+        x0 = xs[0]
+        values = (
+            ", ".join(v for v in (event.city, event.state) if v) or "—",
+            row.text("dates"),
+            row.get("category") or "—",
+            row.text("attendance"),
+            row.text("exhibitors"),
+            event.admission or "—",
+            event.juried or "—",
+            _drive_text(row),
+        )
+        step = min(22, max(17, (bottom - top - 4) / len(values)))
+        label_x = x0 + 26
+        value_x = x0 + max(110, widths[0] * 0.48)
+        for i, ((label, icon, color), value) in enumerate(zip(FIELD_ICONS, values)):
+            y = top + 9 + i * step
+            icons.draw(self, icon, x0 + 2, y - 8, 16, color, 1.5)
+            self.create_text(label_x, y, text=label, fill=t.FG_MUTED,
+                             font=t.UI_SMALL, anchor="w")
+            self.create_text(value_x, y, anchor="w", fill=t.FG,
+                             font=t.UI_SMALL,
+                             text=elide(t.UI_SMALL, str(value),
+                                        x0 + widths[0] - value_x - 8))
+        self.create_line(xs[1] - 6, top, xs[1] - 6, bottom, fill=t.BORDER_SOFT)
+
+        # 2. description
+        x1 = xs[1] + 8
+        box_w = widths[1] - 20
+        self.create_text(x1, top + 8, text="Description", fill=t.FG,
+                         font=t.UI_SMALL_BOLD, anchor="w")
+        paint.place(self, x1, top + 22, int(box_w), int(bottom - top - 22), 8,
+                    CARD, border=t.BORDER)
+        text = (event.description or "This listing published no description.").strip()
+        notes = list(b.notes)
+        if event.unconfirmed_date:
+            notes.append("dates are marked unconfirmed")
+        if event.stale_listing:
+            notes.append("the listing looks stale — verify it is running")
+        self._wrapped_text(x1 + 12, top + 32, box_w - 24, bottom - 10, text,
+                           notes)
+
+        # 3. show days
+        x2 = xs[2] + 4
+        icons.draw(self, "calendar", x2, top + 1, 15, "#c77dff", 1.5)
+        self.create_text(x2 + 22, top + 8, text="Show Days", fill=t.FG,
+                         font=t.UI_SMALL_BOLD, anchor="w")
+        paint.place(self, x2, top + 22, int(widths[2] - 14),
+                    int(bottom - top - 22), 8, CARD, border=t.BORDER)
+        days = event.open_dates()
+        lines = [f"{d:%a %b} {d.day}" for d in days]
+        room = int((bottom - top - 34) // 21)
+        if len(lines) > room:
+            lines = lines[:max(0, room - 1)] + [f"+{len(days) - room + 1} more"]
+        if not lines:
+            lines = ["Dates not published"]
+        for i, line in enumerate(lines):
+            y = top + 38 + i * 21
+            self.create_oval(x2 + 14, y - 2.5, x2 + 19, y + 2.5, fill=t.FG_MUTED,
+                             outline="")
+            self.create_text(x2 + 30, y, text=line, fill=t.FG, font=t.UI_SMALL,
+                             anchor="w")
+
+        # 4. money at a glance
+        x3 = xs[3] + 2
+        mw = w - pad - x3
+        icons.draw(self, "dollar", x3, top + 1, 15, t.GREEN, 1.5)
+        self.create_text(x3 + 22, top + 8, text="Money at a Glance", fill=t.FG,
+                         font=t.UI_SMALL_BOLD, anchor="w")
+        paint.place(self, x3, top + 22, int(mw), int(bottom - top - 22), 8,
+                    CARD, border=t.BORDER)
+        travel = b.total_cost - b.booth_fee
+        items = (
+            ("Booth Fee:", _money(b.booth_fee, b.booth_fee_estimated)),
+            ("Travel + Lodging:", _money(travel)),
+            ("Out of Pocket:", _money(b.total_cost)),
+            ("Gross Revenue:", _money(b.gross_revenue)),
+            ("Cost of Goods:", _money(b.cogs)),
+        )
+        colors = ("#ffb057", "#ff9a5a", "#ffd166", "#2fd67b", "#4fe3c1")
+        avail = bottom - top - 22 - 36
+        mstep = min(24, max(18, avail / len(items)))
+        for i, ((label, value), icon, color) in enumerate(
+                zip(items, MONEY_ICONS, colors)):
+            y = top + 38 + i * mstep
+            icons.draw(self, icon, x3 + 12, y - 8, 16, color, 1.5)
+            self.create_text(x3 + 36, y, text=label, fill=t.FG, font=t.UI_SMALL,
+                             anchor="w")
+            self.create_text(x3 + 36 + text_width(t.UI_SMALL, label) + 8, y,
+                             text=value, fill=t.FG, font=t.UI_SMALL_BOLD,
+                             anchor="w")
+        py = top + 38 + len(items) * mstep - 6
+        ph = min(30, bottom - py - 4)
+        if ph > 16:
+            paint.place(self, x3 + 6, py, int(mw - 12), int(ph), 6,
+                        ("#0b3a2a", "#0a2a26"), border="#1f6b47")
+            profit = b.est_profit
+            color = t.GREEN if profit >= 0 else t.RED
+            icons.draw(self, "dollar", x3 + 14, py + ph / 2 - 8, 16, color, 1.6)
+            self.create_text(x3 + 38, py + ph / 2, text="Profit:", fill=t.FG,
+                             font=t.UI_BOLD, anchor="w")
+            self.create_text(x3 + 38 + text_width(t.UI_BOLD, "Profit:") + 10,
+                             py + ph / 2, text=_money(profit), fill=color,
+                             font=t.UI_HEAD, anchor="w")
+
+    def _wrapped_text(self, x, y, width, bottom, text, notes):
+        item = self.create_text(x, y, text=text, fill=t.FG_HEADING,
+                                font=t.UI_SMALL, anchor="nw", width=width)
+        box = self.bbox(item)
+        if box and box[3] > bottom:
+            # Too long: trim to whole lines that fit and add an ellipsis.
+            words = text.split()
+            low, high = 0, len(words)
+            while low < high:
+                mid = (low + high + 1) // 2
+                self.itemconfigure(item, text=" ".join(words[:mid]) + "…")
+                bb = self.bbox(item)
+                if bb and bb[3] <= bottom:
+                    low = mid
+                else:
+                    high = mid - 1
+            self.itemconfigure(item, text=" ".join(words[:low]) + "…")
+            return
+        if notes and box:
+            note_y = box[3] + 8
+            note = self.create_text(x, note_y, anchor="nw", width=width,
+                                    fill=t.FG_DIM, font=t.UI_TINY,
+                                    text="Note: " + "; ".join(notes))
+            nb = self.bbox(note)
+            if nb and nb[3] > bottom:
+                self.delete(note)
+
+
+def _drive_text(row: Row) -> str:
+    hours = row.event.drive_hours
+    miles = row.event.distance_miles
+    if hours is None:
+        return "—"
+    if miles:
+        return f"{hours:.1f} h (~{miles:,.0f} mi)"
+    return f"{hours:.1f} h"

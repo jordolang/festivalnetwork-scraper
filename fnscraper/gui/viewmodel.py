@@ -50,31 +50,31 @@ def _col(key, title, width, kind="text", anchor=None, default=False) -> Column:
 
 
 COLUMNS: tuple[Column, ...] = (
-    _col("overall", "Overall Score", 92, "score", "center", True),
-    _col("name", "Festival Name", 250, "text", "w", True),
-    _col("city", "City", 118, "text", "w", True),
-    _col("state", "State", 62, "text", "w", True),
-    _col("dates", "Dates", 146, "text", "w", True),
-    _col("attendance", "Attendance", 98, "int", None, True),
-    _col("booth_fee", "Booth Fee (USD)", 112, "money", None, True),
-    _col("gross_revenue", "Est. Revenue (USD)", 126, "money", None, True),
-    _col("est_profit", "Est. Profit (USD)", 118, "money", None, True),
-    _col("profit_index", "Profit Potential", 110, "score", "center", True),
-    _col("category", "Type", 100, "text", "w", True),
-    _col("total_cost", "Trip Cost (USD)", 112, "money"),
+    _col("overall", "Score", 66, "score", "center", True),
+    _col("name", "Festival Name", 200, "text", "w", True),
+    _col("city", "City", 100, "text", "w", True),
+    _col("state", "State", 52, "text", "w", True),
+    _col("dates", "Dates", 132, "text", "w", True),
+    _col("attendance", "Attendance", 88, "int", None, True),
+    _col("booth_fee", "Booth Fee", 82, "money", None, True),
+    _col("gross_revenue", "Est. Revenue", 96, "money", None, True),
+    _col("est_profit", "Profit", 74, "money", None, True),
+    _col("profit_index", "Potential", 76, "score", "center", True),
+    _col("category", "Type", 92, "text", "w", True),
+    _col("total_cost", "Trip Cost", 88, "money"),
     # Available from the Columns menu.
     _col("cost_per_unit", "Cost / unit", 96, "money2"),
-    _col("roi", "ROI", 80, "money2"),
+    _col("roi", "ROI", 70, "money2"),
     _col("units", "Units sold (est.)", 118, "int"),
-    _col("exhibitors", "Exhibitors", 96, "int"),
-    _col("drive_hours", "Drive time", 96, "hours"),
-    _col("distance_miles", "Miles", 84, "int"),
-    _col("deadline", "Apply by", 110),
-    _col("admission", "Admission", 110),
-    _col("venue", "Venue", 180),
-    _col("promoter", "Promoter", 170),
-    _col("juried", "Juried", 90),
-    _col("url", "Listing URL", 280),
+    _col("exhibitors", "Exhibitors", 86, "int"),
+    _col("drive_hours", "Drive time", 86, "hours"),
+    _col("distance_miles", "Miles", 70, "int"),
+    _col("deadline", "Apply by", 104),
+    _col("admission", "Admission", 100),
+    _col("venue", "Venue", 170),
+    _col("promoter", "Promoter", 160),
+    _col("juried", "Juried", 70),
+    _col("url", "Listing URL", 260),
 )
 
 COLUMN_BY_KEY = {c.key: c for c in COLUMNS}
@@ -304,6 +304,17 @@ class Filters:
     use_location: bool = True
     exact_match: bool = False
     include_past: bool = True
+    # v3 dashboard additions.  All default to "no constraint".
+    event_types: tuple[str, ...] = ()
+    states: tuple[str, ...] = ()
+    max_drive_hours: float | None = None
+    # Measure the radius from here instead of home base: (lat, lon).
+    center: tuple[float, float] | None = None
+    only_keys: frozenset[str] | None = None
+    max_booth_fee: float | None = None
+    max_exhibitors: int | None = None
+    juried_only: bool = False
+    free_admission: bool = False
 
     def matches(self, row: Row, today: date | None = None) -> bool:
         today = today or date.today()
@@ -316,8 +327,31 @@ class Filters:
         if self.state not in ("", ALL_STATES) and \
                 row.event.state.upper() != _state_code(self.state).upper():
             return False
-        if self.event_type not in ("", ALL_TYPES) and \
-                row.get("category_key") != self.event_type:
+        types = set(self.event_types)
+        if self.event_type not in ("", ALL_TYPES):
+            types.add(self.event_type)
+        if types and row.get("category_key") not in types:
+            return False
+        if self.states and row.event.state.upper() not in {
+                _state_code(s).upper() for s in self.states}:
+            return False
+        if self.only_keys is not None and row.key not in self.only_keys:
+            return False
+        if self.use_location and self.max_drive_hours is not None:
+            hours = drive_hours_from(row, self.center)
+            if hours is not None and hours > self.max_drive_hours:
+                return False
+        if self.max_booth_fee is not None:
+            fee = row.get("booth_fee")
+            if fee is not None and fee > self.max_booth_fee:
+                return False
+        if self.max_exhibitors is not None:
+            exhibitors = row.get("exhibitors")
+            if exhibitors is not None and exhibitors > self.max_exhibitors:
+                return False
+        if self.juried_only and not str(row.event.juried or "").lower().startswith("y"):
+            return False
+        if self.free_admission and "free" not in str(row.event.admission or "").lower():
             return False
 
         start = row.get("start_date")
@@ -346,6 +380,17 @@ class Filters:
     def cleared(self) -> "Filters":
         return replace(Filters(), use_dates=self.use_dates,
                        use_location=self.use_location)
+
+
+def drive_hours_from(row: Row, center: tuple[float, float] | None) -> float | None:
+    """One-way drive hours to a show, from home or from another centre."""
+    if center is None:
+        return row.event.drive_hours
+    if row.event.lat is None or row.event.lon is None:
+        return None
+    from ..geocode import haversine_miles
+    miles = haversine_miles(center[0], center[1], row.event.lat, row.event.lon)
+    return miles * config.ROAD_CIRCUITY / config.AVG_MPH
 
 
 def _keyword_hit(needle: str, haystack: str, exact: bool) -> bool:
@@ -480,10 +525,10 @@ def cards_for(summary: Summary) -> list[tuple[str, str, str]]:
     """(value, label, icon) for the six overview cards, left to right."""
     return [
         (f"{summary.count:,}", "Festivals Found", "calendar"),
-        (f"{summary.states:,}", "States", "globe"),
+        (f"{summary.states:,}", "States", "pin"),
         (f"{summary.cities:,}", "Cities", "building"),
-        (compact_money(summary.total_booth_fee), "Booth Fees (USD)", "dollar"),
-        (compact_money(summary.total_revenue), "Est. Revenue (USD)", "chart"),
+        (compact_money(summary.total_booth_fee), "Booth Fees (Total)", "ticket"),
+        (compact_money(summary.total_revenue), "Est. Revenue", "trending"),
         (compact_count(summary.total_attendance), "Attendance Potential",
          "people"),
     ]

@@ -77,13 +77,15 @@ def selftest() -> int:
     """
     import tkinter
 
-    from . import app, detail, grid, icons, panels, paths, theme, viewmodel
+    from . import (app, boards, controls, detail, grid, icons, paint, panels,
+                   paths, scrape, theme, viewmodel, workspace)
     from .. import export, persist, pipeline          # noqa: F401
 
     problems: list[str] = []
     if not hasattr(app, "ScraperWindow"):
         problems.append("fnscraper.gui.app has no ScraperWindow")
-    for module in (detail, grid, icons, panels, theme, viewmodel):
+    for module in (boards, controls, detail, grid, icons, paint, panels,
+                   scrape, theme, viewmodel, workspace):
         say(f"  imported {module.__name__}")
 
     icon = paths.resource_dir() / "assets" / "icons" / "festivalnet-256.png"
@@ -94,7 +96,16 @@ def selftest() -> int:
 
     try:
         root = tkinter.Tk()
-        root.destroy()
+        try:
+            # The dashboard's rounded cards are PNGs drawn in pure Python;
+            # a Tk that cannot read PNG (older than 8.6) would show none.
+            paint.rounded(root, 24, 24, 6, ("#3d63f0", "#6a2be0"),
+                          border="#ffffff")
+        except tkinter.TclError as exc:
+            problems.append(f"Tk cannot draw the dashboard's images: {exc}")
+        finally:
+            paint.clear_cache()
+            root.destroy()
         say(f"  Tk {tkinter.TkVersion} opened a window")
     except tkinter.TclError as exc:
         say(f"  Tk {tkinter.TkVersion} present, no display here ({exc})")

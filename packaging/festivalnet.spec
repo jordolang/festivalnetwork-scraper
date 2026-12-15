@@ -31,6 +31,9 @@ analysis = Analysis(
     datas=[(str(ROOT / "assets" / "icons"), "assets/icons")],
     hiddenimports=[
         "fnscraper.gui.app",
+        # The crawl runs in a spawned child process, which imports this
+        # module by name rather than through anything PyInstaller traces.
+        "fnscraper.gui.scrape",
         "fnscraper.pipeline",
         "fnscraper.persist",
         "fnscraper.export",

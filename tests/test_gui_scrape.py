@@ -266,3 +266,142 @@ def test_keeping_both_leaves_the_event_untouched():
                   exhib_fee=250.0)
     pipeline._strip_private_fields(event, config.Settings())
     assert event.contact_name == "Pat" and event.exhib_fee == 250.0
+
+
+# ---------------------------------------------------------------------------
+# dashboard multi-selects and the radius
+# ---------------------------------------------------------------------------
+
+def test_several_states_crawl_each_of_them():
+    options = scrape.CrawlOptions(states=["Ohio (OH)", "West Virginia (WV)"])
+    assert scrape.states_for(options) == ["Ohio", "West-Virginia"]
+
+
+def test_several_event_types_crawl_each_of_them():
+    options = scrape.CrawlOptions(event_types=["crafts", "holiday"])
+    assert scrape.categories_for(options) == {"crafts", "holiday"}
+
+
+def test_a_radius_crawls_only_states_within_reach():
+    near = scrape.states_for(scrape.CrawlOptions(
+        radius_center=(config.HOME_LAT, config.HOME_LON), radius_hours=3))
+    far = scrape.states_for(scrape.CrawlOptions(
+        radius_center=(config.HOME_LAT, config.HOME_LON), radius_hours=12))
+    assert "Ohio" in near
+    assert "California" not in near
+    assert set(near) < set(far)
+
+
+# ---------------------------------------------------------------------------
+# the crawl process
+# ---------------------------------------------------------------------------
+
+def test_the_child_crawl_reports_progress_and_hands_back_results(monkeypatch,
+                                                                 tmp_path):
+    import queue
+
+    from fnscraper.gui import demo
+
+    sample = demo.sample_results()
+
+    def fake_run(settings, progress, cancel, on_fetcher):
+        for done in range(50):
+            progress("crawl", done, 50, f"page {done}")
+        progress("crawl", 50, 50, "done")
+        return sample
+
+    monkeypatch.setattr(pipeline, "run", fake_run)
+    messages: queue.Queue = queue.Queue()
+    scrape._crawl_in_child(config.Settings(), tmp_path / "results.json",
+                           messages, threading.Event())
+    got = []
+    while not messages.empty():
+        got.append(messages.get())
+    kinds = [kind for kind, _ in got]
+    # Fifty ticks in a burst are throttled to a handful, but the final
+    # tick of the stage always arrives.
+    assert 1 <= kinds.count(scrape.PROGRESS) < 10
+    last_progress = [p for k, p in got if k == scrape.PROGRESS][-1]
+    assert last_progress.done == last_progress.total == 50
+    assert kinds[-1] == scrape.FINISHED
+    finished = got[-1][1]
+    assert len(finished["scored"]) == len(sample)
+    assert finished["path"] == tmp_path / "results.json"
+    assert (tmp_path / "results.json").is_file()
+
+
+def test_the_child_crawl_reports_a_cancel(monkeypatch, tmp_path):
+    import queue
+
+    def cancelled(settings, progress, cancel, on_fetcher):
+        raise pipeline.Cancelled("stop")
+
+    monkeypatch.setattr(pipeline, "run", cancelled)
+    messages: queue.Queue = queue.Queue()
+    scrape._crawl_in_child(config.Settings(), None, messages, threading.Event())
+    kinds = [messages.get()[0] for _ in range(messages.qsize())]
+    assert kinds[-1] == scrape.CANCELLED
+
+
+def test_a_burst_of_progress_is_delivered_once():
+    seen = []
+    controller = scrape.ScrapeController(lambda kind, payload: seen.append(
+        (kind, payload)), use_process=False)
+    for done in range(100):
+        controller.queue.put((scrape.PROGRESS, scrape.Progress(
+            stage="crawl", done=done, total=100)))
+    controller.queue.put((scrape.STATS, {"requests": 7, "failures": 1,
+                                         "cache_hits": 0}))
+    controller.drain()
+    assert [kind for kind, _ in seen] == [scrape.PROGRESS]
+    assert seen[0][1].done == 99
+    assert controller.stats()["requests"] == 7
+
+
+def test_progress_before_the_finish_is_not_lost():
+    seen = []
+    controller = scrape.ScrapeController(lambda kind, payload: seen.append(
+        kind), use_process=False)
+    controller.queue.put((scrape.PROGRESS, scrape.Progress(done=1, total=2)))
+    controller.queue.put((scrape.FINISHED, {"scored": [], "stats": {}}))
+    controller.drain()
+    assert seen == [scrape.PROGRESS, scrape.FINISHED]
+
+
+def test_a_crawl_process_stops_when_asked(tmp_path):
+    """The real thing: a spawned process, cancelled before its first request."""
+    import time
+
+    seen = []
+    controller = scrape.ScrapeController(lambda kind, payload: seen.append(kind),
+                                         use_process=True)
+    settings = scrape.settings_for(scrape.CrawlOptions(
+        output_dir=str(tmp_path), cache_dir=str(tmp_path / "cache"),
+        geocode_cache=str(tmp_path / "geo.json")))
+    settings.username = settings.password = None
+    assert controller.start(settings, None)
+    assert controller._process is not None
+    controller.stop()
+    deadline = time.monotonic() + 45
+    while controller.running and time.monotonic() < deadline:
+        controller.drain()
+        time.sleep(0.05)
+    controller.kill()
+    assert not controller.running
+    assert seen and seen[-1] in (scrape.CANCELLED, scrape.FAILED)
+    assert not controller._process.is_alive()
+
+
+def test_killing_a_crawl_process_ends_it(tmp_path):
+    import time
+
+    controller = scrape.ScrapeController(lambda kind, payload: None,
+                                         use_process=True)
+    settings = scrape.settings_for(scrape.CrawlOptions(
+        output_dir=str(tmp_path), cache_dir=str(tmp_path / "cache"),
+        geocode_cache=str(tmp_path / "geo.json")))
+    controller.start(settings, None)
+    time.sleep(0.2)
+    controller.kill(grace=0.1)
+    assert not controller._process.is_alive()
+    assert not controller.running
