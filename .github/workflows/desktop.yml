@@ -52,6 +52,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # macOS jobs run on macos-15: GitHub retired the macos-14 image
+        # (jobs on it are cancelled with "configuration not supported").
         # No macos-13 entry.  GitHub is winding that image down and the job
         # never acquires a runner — and a queued job never *concludes*, so
         # continue-on-error cannot rescue it and `needs: build` waits
@@ -68,7 +70,7 @@ jobs:
             arch: arm64
             optional: true
           - label: macOS Apple Silicon
-            runner: macos-14
+            runner: macos-15
             arch: arm64
             optional: false
     steps:
@@ -120,7 +122,7 @@ jobs:
   universal-mac:
     name: macOS universal (Intel + Apple silicon)
     needs: test
-    runs-on: macos-14
+    runs-on: macos-15
     # Optional, and genuinely so: this runner concludes either way, so a
     # failure here cannot stall the release the way a queued job would.
     continue-on-error: true
