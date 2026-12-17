@@ -1339,7 +1339,12 @@ class ScraperWindow(tk.Tk):
         # list) must not linger there.
         shown = self.detail.row
         if shown is None or all(r.key != shown.key for r in rows):
-            self.detail.set_row(rows[0] if rows else None)
+            fallback = rows[0] if rows else None
+            self.detail.set_row(fallback)
+            # Highlight the same show, so the list and the pane agree.
+            key = fallback.key if fallback else None
+            for grid in (self.grid_view, self.table_view):
+                grid.selected_key = key
 
         # Only the tab on screen is redrawn now; the rest catch up when
         # they are next shown.
