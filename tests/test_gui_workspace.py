@@ -113,3 +113,12 @@ def test_a_glow_grows_the_image_by_its_size():
         30, 30, 6, ("#000000", "#ffffff"), glow="#6a4cff", glow_size=4))
     assert (width, height) == (30, 30)          # glow drawn inside the box
     assert base64.b64encode(paint.rounded_png(10, 10, 3, "#123456"))
+
+
+def test_background_and_immediate_saves_never_corrupt_the_file(tmp_path):
+    path = tmp_path / "workspace.json"
+    ws = wsmod.load(path)
+    for i in range(150):
+        ws.toggle_favorite(f"e{i}")       # queues a background save
+        ws.save_now()
+        assert wsmod.load(path).favorites == ws.favorites
