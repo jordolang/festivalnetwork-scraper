@@ -68,6 +68,13 @@ class Workspace:
     path: Path | None = None
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _pending: bool = field(default=False, repr=False)
+    # Writes are serialised and numbered, so the background writer and
+    # save_now() never interleave on the temp file and an older snapshot
+    # never lands on top of a newer one.
+    _write_lock: threading.Lock = field(default_factory=threading.Lock,
+                                        repr=False)
+    _snapshots: int = field(default=0, repr=False)
+    _written: int = field(default=0, repr=False)
 
     # -- favourites ----------------------------------------------------
     def is_favorite(self, event_id: str) -> bool:
@@ -169,21 +176,29 @@ class Workspace:
     def _write(self):
         with self._lock:
             self._pending = False
-            data = json.dumps(self.to_json(), indent=2, default=str)
-        self.save_now(data)
+        self.save_now()
 
-    def save_now(self, data: str | None = None):
+    def _snapshot(self) -> tuple[int, str]:
+        with self._lock:
+            self._snapshots += 1
+            return self._snapshots, json.dumps(self.to_json(), indent=2,
+                                               default=str)
+
+    def save_now(self):
         if self.path is None:
             return
-        if data is None:
-            data = json.dumps(self.to_json(), indent=2, default=str)
-        try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(data, encoding="utf-8")
-            os.replace(tmp, self.path)
-        except OSError:
-            pass        # never take the window down over this file
+        number, data = self._snapshot()
+        with self._write_lock:
+            if number < self._written:
+                return          # a newer snapshot is already on disk
+            try:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = self.path.with_suffix(".tmp")
+                tmp.write_text(data, encoding="utf-8")
+                os.replace(tmp, self.path)
+                self._written = number
+            except OSError:
+                pass        # never take the window down over this file
 
 
 def workspace_file() -> Path:
