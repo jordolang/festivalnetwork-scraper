@@ -608,3 +608,10 @@ def test_the_filter_panel_folds_away_on_a_narrow_window_and_returns(window):
     window.geometry("1672x941")
     window.update()
     assert not window.filter_column.winfo_ismapped()   # ...and it stays hidden
+
+
+def test_detail_pane_empties_when_the_filters_hide_every_show(window):
+    window._set_only_saved(True)
+    window.update()
+    assert window.rows == []
+    assert window.detail.row is None

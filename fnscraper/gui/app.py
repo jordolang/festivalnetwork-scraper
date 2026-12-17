@@ -1335,6 +1335,12 @@ class ScraperWindow(tk.Tk):
             text=f"Results ({summary.count:,} {noun}){suffix}")
         self._paint_cards(summary)
 
+        # Keep the detail pane in step: a show the filters hid (or an empty
+        # list) must not linger there.
+        shown = self.detail.row
+        if shown is None or all(r.key != shown.key for r in rows):
+            self.detail.set_row(rows[0] if rows else None)
+
         # Only the tab on screen is redrawn now; the rest catch up when
         # they are next shown.
         self._stale = set(LAZY_VIEWS)
@@ -1462,8 +1468,10 @@ class ScraperWindow(tk.Tk):
         if refresh:
             self._refresh()
             if on:
-                self.set_status(f"Showing your {len(self.workspace.favorites)} "
-                                "saved festivals. Star a row to add one.")
+                count = len(self.workspace.favorites)
+                noun = "festival" if count == 1 else "festivals"
+                self.set_status(f"Showing your {count} saved {noun}. "
+                                "Star a row to add one.")
 
     def _toggle_favorite(self, row: vm.Row):
         on = self.workspace.toggle_favorite(row.key)
