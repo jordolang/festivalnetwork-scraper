@@ -176,9 +176,11 @@ jobs:
 
   release:
     name: Publish release
-    # Deliberately not waiting on universal-mac: it is a bonus artifact, and
-    # nothing optional belongs on the critical path to a release.
-    needs: build
+    # Waits for universal-mac too.  Without that the release raced it and
+    # v2.0.1 shipped without the universal2 .dmg.  Waiting is safe: that job
+    # is continue-on-error on an always-available runner, so it concludes
+    # either way and a failure there still lets the release go out.
+    needs: [build, universal-mac]
     # Two ways in: push a v* tag, or dispatch this workflow with a
     # release_tag.  The second exists because creating a tag is not always
     # something the person cutting the release can do from a shell — a
