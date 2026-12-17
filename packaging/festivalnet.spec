@@ -18,7 +18,7 @@ IS_WINDOWS = os.name == "nt"
 
 # Set by packaging/build.py; only macOS can cross-target an architecture.
 TARGET_ARCH = os.environ.get("FN_TARGET_ARCH") or None
-VERSION = os.environ.get("FN_VERSION", "1.0.0")
+VERSION = os.environ.get("FN_VERSION", "2.0.0")
 
 icon = str(ROOT / "assets" / "icons" /
            ("festivalnet.icns" if IS_MAC else "festivalnet.ico"))
