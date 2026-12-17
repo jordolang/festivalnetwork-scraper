@@ -55,7 +55,7 @@ class MapPanel(tk.Frame):
         self.rows: list[Row] = []
         self.on_select = on_select
         self._points: list[tuple[float, float, Row]] = []
-        self.canvas = tk.Canvas(self, bg="#17171a", highlightthickness=0, bd=0)
+        self.canvas = tk.Canvas(self, bg=t.BG_PANEL, highlightthickness=0, bd=0)
         self.canvas.pack(fill="both", expand=True, padx=12, pady=12)
         self.canvas.bind("<Configure>", lambda _e: self.redraw())
         self.canvas.bind("<Motion>", self._hover)
@@ -105,14 +105,14 @@ class MapPanel(tk.Frame):
         # graticule
         for lon in range(int(lon0), int(lon1) + 1, 5):
             x, _ = project(lat0, lon)
-            c.create_line(x, 0, x, height, fill="#202024")
+            c.create_line(x, 0, x, height, fill="#15214a")
         for lat in range(int(lat0), int(lat1) + 1, 3):
             _, y = project(lat, lon0)
-            c.create_line(0, y, width, y, fill="#202024")
+            c.create_line(0, y, width, y, fill="#15214a")
 
         # drive-time rings, in straight-line miles the model would allow
         hx, hy = project(config.HOME_LAT, config.HOME_LON)
-        for hours, color in ((5, "#2b3a4a"), (10, "#2b4a3a"), (15, "#4a3a2b")):
+        for hours, color in ((5, "#2b4a8a"), (10, "#2b6a5a"), (15, "#6a4a2b")):
             miles = hours * config.AVG_MPH / config.ROAD_CIRCUITY
             radius = miles / MILES_PER_DEGREE * scale
             c.create_oval(hx - radius, hy - radius, hx + radius, hy + radius,
@@ -127,7 +127,7 @@ class MapPanel(tk.Frame):
             radius = 3 + min(7.0, math.sqrt(max(attendance, 1)) / 90)
             color = t.GREEN if score >= 60 else (t.AMBER if score >= 30 else t.FG_DIM)
             c.create_oval(x - radius, y - radius, x + radius, y + radius,
-                          fill=color, outline="#101013")
+                          fill=color, outline="#0a1226")
             self._points.append((x, y, row))
 
         icons.draw(c, "pin", hx - 9, hy - 20, 20, t.ACCENT_TEXT, 1.8)
@@ -278,13 +278,13 @@ class CalendarPanel(tk.Frame):
                 y0 = head + week_index * cell_h
                 x1, y1 = x0 + cell_w - 3, y0 + cell_h - 3
                 if day == 0:
-                    c.create_rectangle(x0, y0, x1, y1, fill="#1b1b1d",
+                    c.create_rectangle(x0, y0, x1, y1, fill="#111c3a",
                                        outline=t.BORDER_SOFT)
                     continue
                 current = date(self.year, self.month, day)
                 events = by_day.get(current, [])
                 weekend = day_index >= 5
-                fill = t.BG_CARD if events else ("#1d1d20" if weekend else t.BG)
+                fill = t.BG_CARD if events else ("#0c1530" if weekend else t.BG)
                 outline = t.ACCENT if current == today else t.BORDER_SOFT
                 c.create_rectangle(x0, y0, x1, y1, fill=fill, outline=outline)
                 c.create_text(x0 + 7, y0 + 6, text=str(day),

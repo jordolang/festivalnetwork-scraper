@@ -92,6 +92,7 @@ def window(display_available, tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "cache_dir", lambda: tmp_path / "cache")
     monkeypatch.setattr(paths, "settings_file",
                         lambda: tmp_path / "settings.json")
+    monkeypatch.setattr(paths, "config_dir", lambda: tmp_path / "config")
     win = app_module.ScraperWindow(sample=True)
     win.update()
     yield win
@@ -101,7 +102,7 @@ def window(display_available, tmp_path, monkeypatch):
 def test_the_window_opens_on_the_sample_set(window):
     assert len(window.all_rows) > 20
     assert window.results_title.cget("text") == \
-        f"Results ({len(window.rows):,} festivals)"
+        f"Results ({len(window.rows):,} Festivals)"
     assert window.sample_badge.cget("text").startswith("SAMPLE DATA")
 
 
@@ -145,7 +146,8 @@ def test_a_search_with_no_hits_empties_the_table_without_erroring(window):
     window._on_search("zzzznotathing")
     window.update()
     assert window.rows == []
-    assert window.page_label.cget("text") == "No festivals to show"
+    assert window.grid_view.rows == []
+    assert window.results_title.cget("text") == "Results (0 Festivals)"
     window._on_search("")
     window.update()
 
@@ -167,18 +169,10 @@ def test_every_ranking_choice_reorders_without_error(window):
         assert len(window.rows) == len(window.all_rows)
 
 
-def test_paging_moves_through_the_result_set(window):
-    window.page_size = 10
-    window._refresh(reset_page=True)
-    window.update()
-    first_page = [r.key for r in vm.page_slice(window.rows, 1, 10)]
-    window._go_to_page(2)
-    window.update()
-    assert window.page == 2
-    assert [r.key for r in window.grid_view.rows] != first_page
-    window._go_to_page(999)
-    window.update()
-    assert window.page == vm.page_count(len(window.rows), 10)
+def test_the_table_holds_every_result_without_pages(window):
+    """The table draws only the rows in view, so it can hold them all."""
+    assert [r.key for r in window.grid_view.rows] == [r.key for r in window.rows]
+    assert len(window.grid_view.rows) > 20
 
 
 def test_choosing_columns_changes_what_the_table_draws(window):
@@ -190,7 +184,10 @@ def test_choosing_columns_changes_what_the_table_draws(window):
 
 
 def test_clicking_a_heading_sorts_by_that_column(window):
-    event = type("Event", (), {"x": 5})()      # inside the first column
+    from fnscraper.gui.grid import CHECK_WIDTH
+
+    # just past the select-all box, inside the first real column
+    event = type("Event", (), {"x": CHECK_WIDTH + 5})()
     window.grid_view._on_header_click(event)
     window.update()
     assert window.column_sort is not None
@@ -303,7 +300,7 @@ def test_clearing_results_empties_every_panel(window):
     assert window.all_rows == [] and window.rows == []
     assert window.grid_view.rows == []
     assert window.detail.row is None
-    assert window.results_title.cget("text") == "Results (0 festivals)"
+    assert window.results_title.cget("text") == "Results (0 Festivals)"
 
 
 def _wait_for(window, predicate, seconds=10.0):
@@ -335,6 +332,7 @@ def stalled_read(display_available, tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "cache_dir", lambda: tmp_path / "cache")
     monkeypatch.setattr(paths, "settings_file",
                         lambda: tmp_path / "settings.json")
+    monkeypatch.setattr(paths, "config_dir", lambda: tmp_path / "config")
     saved = persist.save_results(demo.sample_results(),
                                  scrape.default_results_path(out))
     release = threading.Event()
@@ -400,3 +398,213 @@ def test_cloud_placeholder_detection(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "stat", lambda _p: types.SimpleNamespace(
         st_flags=paths.SF_DATALESS))
     assert paths.is_cloud_placeholder(plain)
+
+
+# ---------------------------------------------------------------------------
+# responsiveness: work the window must *not* do
+# ---------------------------------------------------------------------------
+
+def test_typing_a_word_refilters_once_not_per_letter(window, monkeypatch):
+    calls = []
+    real = window._refresh
+    monkeypatch.setattr(window, "_refresh",
+                        lambda *a, **k: (calls.append(1), real(*a, **k)))
+    text = ""
+    for letter in "harvest":
+        text += letter
+        window.keyword.set(text)
+        window.update()
+    assert calls == []                        # still waiting for a pause
+    assert _wait_for(window, lambda: window._refresh_job is None, 2.0)
+    assert len(calls) == 1
+    assert all(vm.Filters(keyword="harvest").matches(r) for r in window.rows)
+
+
+def test_the_results_search_box_waits_for_a_pause_too(window):
+    before = len(window.rows)
+    window.search.set("salsa")
+    window.update()
+    assert len(window.rows) == before
+    assert _wait_for(window, lambda: len(window.rows) < before, 2.0)
+
+
+def test_hidden_tabs_are_drawn_when_opened_not_on_every_change(window, monkeypatch):
+    drawn = []
+    monkeypatch.setattr(window.map_panel, "set_rows",
+                        lambda rows: drawn.append(len(rows)))
+    window._on_search("salsa")
+    window._on_search("")
+    window.update()
+    assert drawn == []                         # map is not on screen
+    window.tabs.select("map")
+    window.update()
+    assert drawn == [len(window.rows)]
+    window.tabs.select("map")                  # nothing changed since
+    assert drawn == [len(window.rows)]
+
+
+def test_a_hidden_page_is_unmapped_so_resizes_skip_it(window):
+    window.tabs.select("overview")
+    window.update()
+    assert window.deck.pages["overview"].winfo_ismapped()
+    assert not window.deck.pages["map"].winfo_ismapped()
+    window.tabs.select("map")
+    window.update()
+    assert window.deck.pages["map"].winfo_ismapped()
+    assert not window.deck.pages["overview"].winfo_ismapped()
+
+
+def test_selecting_a_row_does_not_redraw_the_map(window, monkeypatch):
+    window.tabs.select("map")
+    window.update()
+    drawn = []
+    monkeypatch.setattr(window.map_panel, "set_rows",
+                        lambda rows: drawn.append(len(rows)))
+    window._select_row(window.rows[3])
+    window.update()
+    assert drawn == []
+
+
+def test_the_detail_pane_builds_only_the_tab_on_screen(window):
+    detail = window.detail
+    window._select_row(window.rows[1])
+    window.update()
+    assert detail._built == {detail.tabs.active}
+    other = next(key for key, _ in DETAIL_TABS if key != detail.tabs.active)
+    assert detail._bodies[other].body.winfo_children() == []
+    detail.tabs.select(other)
+    window.update()
+    assert other in detail._built
+    assert detail._bodies[other].body.winfo_children() != []
+
+
+def test_elision_matches_dropping_one_letter_at_a_time(window):
+    """Bisection must land on what the old one-character loop produced."""
+    grid = window.grid_view
+    font, _bold = grid._fonts()
+
+    def one_at_a_time(text, width):
+        if font.measure(text) <= width:
+            return text
+        while text and font.measure(text + "…") > width:
+            text = text[:-1]
+        return text.rstrip() + "…"
+
+    for text in ("The Extremely Long Annual Harvest Festival Of Many Words",
+                 "$17,098", "Short", "https://festivalnet.com/a/very/long/url"):
+        for width in (5, 40, 90, 150, 400):
+            assert grid._elide(text, font, width) == one_at_a_time(text, width)
+
+
+def test_closing_with_a_refresh_pending_raises_nothing(display_available,
+                                                       tmp_path, monkeypatch):
+    from fnscraper.gui import app as app_module, paths
+
+    monkeypatch.setattr(paths, "default_output_dir", lambda: tmp_path / "out")
+    monkeypatch.setattr(paths, "cache_dir", lambda: tmp_path / "cache")
+    monkeypatch.setattr(paths, "settings_file", lambda: tmp_path / "s.json")
+    monkeypatch.setattr(paths, "config_dir", lambda: tmp_path / "config")
+    win = app_module.ScraperWindow(sample=True)
+    win.update()
+    win.keyword.set("fair")
+    assert win._refresh_job is not None
+    win.destroy()                              # must cancel, not fire later
+
+
+# ---------------------------------------------------------------------------
+# the v3 dashboard: saved lists, pipeline, multi-selects, navigation
+# ---------------------------------------------------------------------------
+
+def test_starring_a_row_saves_it_and_the_saved_list_shows_only_those(window):
+    first, second = window.rows[0], window.rows[1]
+    window._toggle_favorite(first)
+    window._toggle_favorite(second)
+    assert window.workspace.is_favorite(first.key)
+    window._on_nav("saved")
+    window.update()
+    assert {r.key for r in window.rows} == {first.key, second.key}
+    window._on_nav("dashboard")
+    window.update()
+    assert len(window.rows) == len(window.all_rows)
+
+
+def test_add_to_pipeline_tracks_the_show_and_counts_it(window):
+    row = window.rows[0]
+    window._add_to_pipeline(row)
+    window.update()
+    assert window.workspace.in_pipeline(row.key)
+    assert window.pipeline_label.cget("text") == "Pipeline: 1"
+    window.tabs.select("pipeline")
+    window.update()
+    assert window.pipeline_panel.canvas.find_all()
+    window.pipeline_panel.set_mode("outreach")
+    window.update()
+    assert window.pipeline_panel.canvas.find_all()
+
+
+def test_several_event_types_filter_together(window):
+    window.event_type.set_selected(["crafts", "arts"], notify=True)
+    window.update()
+    assert window.rows
+    assert {r.get("category_key") for r in window.rows} <= {"crafts", "arts"}
+    assert window.event_type.get() == vm.ALL_TYPES     # more than one chosen
+    settings = __import__("fnscraper.gui.scrape", fromlist=["x"]).settings_for(
+        window.crawl_options())
+    assert settings.categories == {"crafts", "arts"}
+    window.event_type.set_selected([], notify=True)
+
+
+def test_a_smaller_radius_drops_far_shows(window):
+    everything = len(window.rows)
+    window.radius.set("2", notify=True)
+    window.update()
+    assert len(window.rows) < everything
+    assert all((r.event.drive_hours or 0) <= 2 for r in window.rows)
+    window.use_location.set(False, notify=True)
+    window.update()
+    assert len(window.rows) == everything
+
+
+def test_the_nav_rail_opens_the_matching_tab(window):
+    for nav, tab in (("results", "table"), ("map", "map"),
+                     ("calendar", "calendar"), ("charts", "charts"),
+                     ("pipeline", "pipeline"), ("reports", "export"),
+                     ("dashboard", "overview")):
+        window._on_nav(nav)
+        window.update()
+        assert window.tabs.active == tab
+        assert window.nav.active == nav
+
+
+def test_a_narrow_window_keeps_every_header_button_on_screen(window):
+    window.geometry("1240x760")
+    window.update()
+    for button in (window.saved_searches_button, window.auto_button,
+                   window.export_menu_button):
+        right = button.winfo_rootx() + button.winfo_width()
+        assert right <= window.winfo_rootx() + window.winfo_width()
+        assert button.winfo_width() >= 30
+
+
+def test_popups_take_no_grab(window):
+    window.sorted_by.open()
+    window.update()
+    assert window.grab_current() is None
+    from fnscraper.gui import controls
+    controls._close_active()
+
+
+def test_the_filter_panel_folds_away_on_a_narrow_window_and_returns(window):
+    window.geometry("1260x780")
+    window.update()
+    assert not window.filter_column.winfo_ismapped()
+    window.geometry("1672x941")
+    window.update()
+    assert window.filter_column.winfo_ismapped()
+    window._toggle_filters()                   # the user hides it...
+    window.update()
+    window.geometry("1260x780")
+    window.update()
+    window.geometry("1672x941")
+    window.update()
+    assert not window.filter_column.winfo_ismapped()   # ...and it stays hidden

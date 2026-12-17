@@ -8,6 +8,7 @@ nothing to recolour, which the toolbar needs for its hover states.
 
 from __future__ import annotations
 
+import math
 import tkinter as tk
 from typing import Callable
 
@@ -318,4 +319,400 @@ def _logo(c, x, y, s, color, w):
         _oval(c, x, y, s, color, w, 0.5, 0.5, 0.46, fill=color),
         _oval(c, x, y, s, "#101014", w, 0.44, 0.44, 0.22),
         _line(c, x, y, s, "#101014", w * 1.4, 0.60, 0.60, 0.78, 0.78),
+    ]
+
+
+# --- dashboard v3 ----------------------------------------------------------
+
+def _arc(c, x, y, s, color, w, cx, cy, r, start, extent):
+    return c.create_arc(x + (cx - r) * s, y + (cy - r) * s, x + (cx + r) * s,
+                        y + (cy + r) * s, start=start, extent=extent,
+                        style="arc", outline=color, width=w)
+
+
+@icon("home")
+def _home(c, x, y, s, color, w):
+    return [
+        _line(c, x, y, s, color, w, 0.10, 0.50, 0.5, 0.14, 0.90, 0.50),
+        _line(c, x, y, s, color, w, 0.22, 0.40, 0.22, 0.86, 0.78, 0.86, 0.78, 0.40),
+        _line(c, x, y, s, color, w, 0.42, 0.86, 0.42, 0.62, 0.58, 0.62, 0.58, 0.86),
+    ]
+
+
+@icon("table")
+def _table(c, x, y, s, color, w):
+    return [
+        _rect(c, x, y, s, color, w, 0.14, 0.16, 0.86, 0.84),
+        _line(c, x, y, s, color, w, 0.14, 0.40, 0.86, 0.40),
+        _line(c, x, y, s, color, w, 0.14, 0.62, 0.86, 0.62),
+        _line(c, x, y, s, color, w, 0.42, 0.16, 0.42, 0.84),
+    ]
+
+
+@icon("grid")
+def _grid(c, x, y, s, color, w):
+    return [
+        _rect(c, x, y, s, color, w, 0.16, 0.16, 0.84, 0.84),
+        _line(c, x, y, s, color, w, 0.5, 0.16, 0.5, 0.84),
+        _line(c, x, y, s, color, w, 0.16, 0.5, 0.84, 0.5),
+    ]
+
+
+@icon("list")
+def _list(c, x, y, s, color, w):
+    items = []
+    for row in (0.26, 0.5, 0.74):
+        items.append(_line(c, x, y, s, color, w, 0.36, row, 0.86, row))
+        items.append(_line(c, x, y, s, color, w * 1.3, 0.16, row, 0.17, row))
+    return items
+
+
+@icon("mail")
+def _mail(c, x, y, s, color, w):
+    return [
+        _rect(c, x, y, s, color, w, 0.12, 0.24, 0.88, 0.78),
+        _line(c, x, y, s, color, w, 0.14, 0.28, 0.5, 0.56, 0.86, 0.28),
+    ]
+
+
+def _star_points(filled_scale=1.0):
+    points = []
+    for i in range(10):
+        angle = math.pi / 2 + i * math.pi / 5
+        r = 0.42 if i % 2 == 0 else 0.18
+        points += [0.5 + r * math.cos(angle) * filled_scale,
+                   0.53 - r * math.sin(angle) * filled_scale]
+    return points
+
+
+@icon("star")
+def _star(c, x, y, s, color, w):
+    return [_poly(c, x, y, s, "", w, *_star_points(), fill="", outline=color)]
+
+
+@icon("star-filled")
+def _star_filled(c, x, y, s, color, w):
+    return [_poly(c, x, y, s, color, w, *_star_points(), outline=color)]
+
+
+@icon("pipeline")
+def _pipeline(c, x, y, s, color, w):
+    return [
+        _rect(c, x, y, s, color, w, 0.14, 0.30, 0.86, 0.84),
+        _line(c, x, y, s, color, w, 0.36, 0.30, 0.36, 0.18, 0.64, 0.18, 0.64, 0.30),
+        _line(c, x, y, s, color, w, 0.14, 0.52, 0.86, 0.52),
+        _line(c, x, y, s, color, w, 0.5, 0.46, 0.5, 0.60),
+    ]
+
+
+@icon("reports")
+def _reports(c, x, y, s, color, w):
+    return [
+        _line(c, x, y, s, color, w, 0.14, 0.86, 0.88, 0.86),
+        _rect(c, x, y, s, color, w, 0.20, 0.50, 0.34, 0.84),
+        _rect(c, x, y, s, color, w, 0.43, 0.22, 0.57, 0.84),
+        _rect(c, x, y, s, color, w, 0.66, 0.40, 0.80, 0.84),
+    ]
+
+
+@icon("gear")
+def _gear(c, x, y, s, color, w):
+    items = [_oval(c, x, y, s, color, w, 0.5, 0.5, 0.14),
+             _oval(c, x, y, s, color, w, 0.5, 0.5, 0.30)]
+    for i in range(8):
+        a = i * math.pi / 4
+        items.append(_line(c, x, y, s, color, w * 1.4,
+                           0.5 + 0.31 * math.cos(a), 0.5 + 0.31 * math.sin(a),
+                           0.5 + 0.40 * math.cos(a), 0.5 + 0.40 * math.sin(a)))
+    return items
+
+
+@icon("download")
+def _download(c, x, y, s, color, w):
+    return [
+        _line(c, x, y, s, color, w, 0.5, 0.14, 0.5, 0.64),
+        _line(c, x, y, s, color, w, 0.30, 0.44, 0.5, 0.64, 0.70, 0.44),
+        _line(c, x, y, s, color, w, 0.16, 0.66, 0.16, 0.86, 0.84, 0.86, 0.84, 0.66),
+    ]
+
+
+@icon("upload")
+def _upload(c, x, y, s, color, w):
+    return [
+        _line(c, x, y, s, color, w, 0.5, 0.66, 0.5, 0.16),
+        _line(c, x, y, s, color, w, 0.30, 0.36, 0.5, 0.16, 0.70, 0.36),
+        _line(c, x, y, s, color, w, 0.16, 0.66, 0.16, 0.86, 0.84, 0.86, 0.84, 0.66),
+    ]
+
+
+@icon("bell")
+def _bell(c, x, y, s, color, w):
+    return [
+        _line(c, x, y, s, color, w, 0.18, 0.72, 0.26, 0.62, 0.26, 0.42,
+              0.34, 0.24, 0.5, 0.18, 0.66, 0.24, 0.74, 0.42, 0.74, 0.62,
+              0.82, 0.72, 0.18, 0.72),
+        _line(c, x, y, s, color, w, 0.42, 0.82, 0.58, 0.82),
+    ]
+
+
+@icon("help")
+def _help(c, x, y, s, color, w):
+    return [
+        _oval(c, x, y, s, color, w, 0.5, 0.5, 0.38),
+        _line(c, x, y, s, color, w, 0.38, 0.40, 0.42, 0.32, 0.5, 0.29, 0.58, 0.32,
+              0.62, 0.40, 0.58, 0.48, 0.5, 0.52, 0.5, 0.60),
+        _line(c, x, y, s, color, w * 1.2, 0.5, 0.71, 0.5, 0.72),
+    ]
+
+
+@icon("sidebar")
+def _sidebar(c, x, y, s, color, w):
+    return [
+        _line(c, x, y, s, color, w, 0.16, 0.30, 0.84, 0.30),
+        _line(c, x, y, s, color, w, 0.16, 0.50, 0.84, 0.50),
+        _line(c, x, y, s, color, w, 0.16, 0.70, 0.84, 0.70),
+        _oval(c, x, y, s, color, w, 0.36, 0.30, 0.07, fill=color),
+        _oval(c, x, y, s, color, w, 0.64, 0.50, 0.07, fill=color),
+        _oval(c, x, y, s, color, w, 0.44, 0.70, 0.07, fill=color),
+    ]
+
+
+@icon("filter")
+def _filter(c, x, y, s, color, w):
+    return [_line(c, x, y, s, color, w, 0.14, 0.20, 0.86, 0.20, 0.58, 0.52,
+                  0.58, 0.82, 0.42, 0.74, 0.42, 0.52, 0.14, 0.20)]
+
+
+@icon("more")
+def _more(c, x, y, s, color, w):
+    return [_oval(c, x, y, s, color, w, cx, 0.5, 0.06, fill=color)
+            for cx in (0.22, 0.5, 0.78)]
+
+
+@icon("trophy")
+def _trophy(c, x, y, s, color, w):
+    return [
+        _poly(c, x, y, s, color, w, 0.28, 0.16, 0.72, 0.16, 0.70, 0.42,
+              0.60, 0.56, 0.40, 0.56, 0.30, 0.42),
+        _line(c, x, y, s, color, w, 0.28, 0.22, 0.14, 0.22, 0.16, 0.36, 0.30, 0.44),
+        _line(c, x, y, s, color, w, 0.72, 0.22, 0.86, 0.22, 0.84, 0.36, 0.70, 0.44),
+        _line(c, x, y, s, color, w, 0.5, 0.56, 0.5, 0.74),
+        _rect(c, x, y, s, color, w, 0.32, 0.74, 0.68, 0.86, fill=color),
+    ]
+
+
+@icon("heart")
+def _heart(c, x, y, s, color, w):
+    return [_line(c, x, y, s, color, w, 0.5, 0.84, 0.16, 0.50, 0.12, 0.34,
+                  0.20, 0.20, 0.34, 0.16, 0.46, 0.22, 0.5, 0.30, 0.54, 0.22,
+                  0.66, 0.16, 0.80, 0.20, 0.88, 0.34, 0.84, 0.50, 0.5, 0.84,
+                  smooth=True)]
+
+
+@icon("heart-filled")
+def _heart_filled(c, x, y, s, color, w):
+    return [_poly(c, x, y, s, color, w, 0.5, 0.84, 0.16, 0.50, 0.12, 0.34,
+                  0.20, 0.20, 0.34, 0.16, 0.46, 0.22, 0.5, 0.30, 0.54, 0.22,
+                  0.66, 0.16, 0.80, 0.20, 0.88, 0.34, 0.84, 0.50)]
+
+
+@icon("bookmark")
+def _bookmark(c, x, y, s, color, w):
+    return [_line(c, x, y, s, color, w, 0.26, 0.12, 0.74, 0.12, 0.74, 0.88,
+                  0.5, 0.68, 0.26, 0.88, 0.26, 0.12)]
+
+
+@icon("bookmark-filled")
+def _bookmark_filled(c, x, y, s, color, w):
+    return [_poly(c, x, y, s, color, w, 0.26, 0.12, 0.74, 0.12, 0.74, 0.88,
+                  0.5, 0.68, 0.26, 0.88)]
+
+
+@icon("check-circle")
+def _check_circle(c, x, y, s, color, w):
+    return [
+        _oval(c, x, y, s, color, w, 0.5, 0.5, 0.40),
+        _line(c, x, y, s, color, w, 0.32, 0.52, 0.45, 0.65, 0.70, 0.38),
+    ]
+
+
+@icon("sparkle")
+def _sparkle(c, x, y, s, color, w):
+    return [
+        _poly(c, x, y, s, color, w, 0.40, 0.14, 0.48, 0.38, 0.72, 0.46,
+              0.48, 0.54, 0.40, 0.80, 0.32, 0.54, 0.08, 0.46, 0.32, 0.38,
+              fill="", outline=color),
+        _poly(c, x, y, s, color, w, 0.76, 0.10, 0.80, 0.20, 0.90, 0.24,
+              0.80, 0.28, 0.76, 0.38, 0.72, 0.28, 0.62, 0.24, 0.72, 0.20),
+    ]
+
+
+@icon("target")
+def _target(c, x, y, s, color, w):
+    return [
+        _oval(c, x, y, s, color, w, 0.5, 0.5, 0.30),
+        _oval(c, x, y, s, color, w, 0.5, 0.5, 0.08, fill=color),
+        _line(c, x, y, s, color, w, 0.5, 0.06, 0.5, 0.20),
+        _line(c, x, y, s, color, w, 0.5, 0.80, 0.5, 0.94),
+        _line(c, x, y, s, color, w, 0.06, 0.5, 0.20, 0.5),
+        _line(c, x, y, s, color, w, 0.80, 0.5, 0.94, 0.5),
+    ]
+
+
+@icon("car")
+def _car(c, x, y, s, color, w):
+    return [
+        _line(c, x, y, s, color, w, 0.10, 0.70, 0.10, 0.50, 0.20, 0.46,
+              0.30, 0.26, 0.70, 0.26, 0.80, 0.46, 0.90, 0.50, 0.90, 0.70,
+              0.10, 0.70),
+        _line(c, x, y, s, color, w, 0.20, 0.46, 0.80, 0.46),
+        _oval(c, x, y, s, color, w, 0.28, 0.72, 0.07, fill=color),
+        _oval(c, x, y, s, color, w, 0.72, 0.72, 0.07, fill=color),
+    ]
+
+
+@icon("ticket")
+def _ticket(c, x, y, s, color, w):
+    return [
+        _line(c, x, y, s, color, w, 0.30, 0.10, 0.90, 0.70, 0.70, 0.90,
+              0.62, 0.82, 0.54, 0.84, 0.46, 0.76, 0.48, 0.68, 0.10, 0.30,
+              0.30, 0.10),
+        _line(c, x, y, s, color, w, 0.42, 0.30, 0.70, 0.58),
+    ]
+
+
+@icon("trending")
+def _trending(c, x, y, s, color, w):
+    return [
+        _line(c, x, y, s, color, w, 0.10, 0.80, 0.36, 0.52, 0.52, 0.64, 0.86, 0.26),
+        _line(c, x, y, s, color, w, 0.62, 0.24, 0.86, 0.24, 0.86, 0.48),
+        _line(c, x, y, s, color, w * 0.8, 0.18, 0.90, 0.18, 0.80),
+        _line(c, x, y, s, color, w * 0.8, 0.40, 0.90, 0.40, 0.70),
+        _line(c, x, y, s, color, w * 0.8, 0.62, 0.90, 0.62, 0.66),
+        _line(c, x, y, s, color, w * 0.8, 0.84, 0.90, 0.84, 0.56),
+    ]
+
+
+@icon("wifi")
+def _wifi(c, x, y, s, color, w):
+    return [
+        _arc(c, x, y, s, color, w, 0.5, 0.80, 0.62, 45, 90),
+        _arc(c, x, y, s, color, w, 0.5, 0.80, 0.42, 45, 90),
+        _arc(c, x, y, s, color, w, 0.5, 0.80, 0.22, 45, 90),
+        _oval(c, x, y, s, color, w, 0.5, 0.80, 0.05, fill=color),
+    ]
+
+
+@icon("layers")
+def _layers(c, x, y, s, color, w):
+    return [
+        _line(c, x, y, s, color, w, 0.5, 0.12, 0.90, 0.32, 0.5, 0.52, 0.10, 0.32,
+              0.5, 0.12),
+        _line(c, x, y, s, color, w, 0.10, 0.50, 0.5, 0.70, 0.90, 0.50),
+        _line(c, x, y, s, color, w, 0.10, 0.68, 0.5, 0.88, 0.90, 0.68),
+    ]
+
+
+@icon("database")
+def _database(c, x, y, s, color, w):
+    return [
+        c.create_oval(x + 0.18 * s, y + 0.12 * s, x + 0.82 * s, y + 0.32 * s,
+                      outline=color, width=w),
+        _line(c, x, y, s, color, w, 0.18, 0.22, 0.18, 0.78),
+        _line(c, x, y, s, color, w, 0.82, 0.22, 0.82, 0.78),
+        _arc(c, x, y, s, color, w, 0.5, 0.50, 0.32, 180, 180),
+        _arc(c, x, y, s, color, w, 0.5, 0.68, 0.32, 180, 180),
+    ]
+
+
+@icon("activity")
+def _activity(c, x, y, s, color, w):
+    return [_rect(c, x, y, s, color, 0, x0, top, x0 + 0.12, 0.86, fill=color)
+            for x0, top in ((0.14, 0.60), (0.36, 0.36), (0.58, 0.18), (0.80, 0.48))]
+
+
+@icon("alert")
+def _alert(c, x, y, s, color, w):
+    return _warning(c, x, y, s, color, w)
+
+
+@icon("store")
+def _store(c, x, y, s, color, w):
+    return [
+        _rect(c, x, y, s, color, w, 0.16, 0.44, 0.84, 0.86),
+        _line(c, x, y, s, color, w, 0.10, 0.44, 0.20, 0.16, 0.80, 0.16, 0.90, 0.44,
+              0.10, 0.44),
+        _rect(c, x, y, s, color, w, 0.40, 0.60, 0.60, 0.86),
+    ]
+
+
+@icon("briefcase")
+def _briefcase(c, x, y, s, color, w):
+    return [
+        _rect(c, x, y, s, color, w, 0.12, 0.30, 0.88, 0.84),
+        _line(c, x, y, s, color, w, 0.36, 0.30, 0.36, 0.18, 0.64, 0.18, 0.64, 0.30),
+        _line(c, x, y, s, color, w, 0.12, 0.52, 0.88, 0.52),
+    ]
+
+
+@icon("festival")
+def _festival(c, x, y, s, color, w):
+    """A big-top tent: the event-type glyph on the Events segment."""
+    return [
+        _line(c, x, y, s, color, w, 0.10, 0.80, 0.18, 0.46, 0.5, 0.18, 0.82, 0.46,
+              0.90, 0.80, 0.10, 0.80),
+        _line(c, x, y, s, color, w, 0.40, 0.80, 0.5, 0.52, 0.60, 0.80),
+        _line(c, x, y, s, color, w, 0.5, 0.18, 0.5, 0.08, 0.62, 0.12, 0.5, 0.14),
+    ]
+
+
+@icon("tag")
+def _tag(c, x, y, s, color, w):
+    return [
+        _line(c, x, y, s, color, w, 0.14, 0.14, 0.50, 0.14, 0.88, 0.52, 0.52,
+              0.88, 0.14, 0.50, 0.14, 0.14),
+        _oval(c, x, y, s, color, w, 0.32, 0.32, 0.05, fill=color),
+    ]
+
+
+@icon("scale")
+def _scale(c, x, y, s, color, w):
+    return [
+        _line(c, x, y, s, color, w, 0.5, 0.14, 0.5, 0.86),
+        _line(c, x, y, s, color, w, 0.32, 0.86, 0.68, 0.86),
+        _line(c, x, y, s, color, w, 0.16, 0.26, 0.84, 0.26),
+        _line(c, x, y, s, color, w, 0.16, 0.26, 0.06, 0.54, 0.26, 0.54, 0.16, 0.26),
+        _line(c, x, y, s, color, w, 0.84, 0.26, 0.74, 0.54, 0.94, 0.54, 0.84, 0.26),
+    ]
+
+
+@icon("arrow-right")
+def _arrow_right(c, x, y, s, color, w):
+    return [
+        _line(c, x, y, s, color, w, 0.14, 0.5, 0.86, 0.5),
+        _line(c, x, y, s, color, w, 0.62, 0.26, 0.86, 0.5, 0.62, 0.74),
+    ]
+
+
+@icon("sort")
+def _sort(c, x, y, s, color, w):
+    return [
+        _poly(c, x, y, s, color, w, 0.30, 0.42, 0.5, 0.18, 0.70, 0.42),
+        _poly(c, x, y, s, color, w, 0.30, 0.58, 0.5, 0.82, 0.70, 0.58),
+    ]
+
+
+@icon("mark")
+def _mark(c, x, y, s, color, w):
+    """The brand mark: a circus tent with pennants."""
+    accent = "#38b6ff"
+    return [
+        _poly(c, x, y, s, color, w, 0.04, 0.86, 0.22, 0.50, 0.5, 0.22,
+              0.78, 0.50, 0.96, 0.86, 0.62, 0.86, 0.5, 0.56, 0.38, 0.86),
+        _poly(c, x, y, s, accent, w, 0.5, 0.22, 0.30, 0.86, 0.38, 0.86, 0.5, 0.56,
+              0.62, 0.86, 0.70, 0.86),
+        _line(c, x, y, s, color, w, 0.30, 0.40, 0.30, 0.08),
+        _poly(c, x, y, s, color, w, 0.30, 0.08, 0.42, 0.12, 0.30, 0.16),
+        _line(c, x, y, s, color, w, 0.70, 0.40, 0.70, 0.08),
+        _poly(c, x, y, s, color, w, 0.70, 0.08, 0.82, 0.12, 0.70, 0.16),
     ]

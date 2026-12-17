@@ -1,13 +1,23 @@
-"""Runs the crawl off the UI thread and reports back through a queue.
+"""Runs the crawl away from the window and reports back through a queue.
 
 Tk is single-threaded: touching a widget from a worker thread corrupts the
 interpreter, usually much later and somewhere unrelated.  So the worker
 only ever puts messages on a queue, and the window drains that queue from
 its own event loop.
+
+The crawl runs in a child *process* by default, not a thread.  Parsing
+hundreds of listing pages with BeautifulSoup is pure-Python work that
+holds the GIL; on a thread it starved the Tk loop, which is why the window
+stuttered and beach-balled for the whole of a scrape.  A process has its
+own interpreter, so the window stays smooth however hard the crawl works,
+and Stop can always end it.  Threads are still available (``use_process``
+False) for tests that monkeypatch the pipeline in-process.
 """
 
 from __future__ import annotations
 
+import multiprocessing as mp
+import os
 import queue
 import threading
 import time
@@ -24,6 +34,11 @@ PROGRESS = "progress"
 FINISHED = "finished"
 FAILED = "failed"
 CANCELLED = "cancelled"
+STATS = "stats"            # request counters only, from the crawl process
+
+# How often the crawl process may send a progress tick, and its counters.
+PROGRESS_INTERVAL = 0.25
+STATS_INTERVAL = 0.5
 
 
 @dataclass
@@ -33,6 +48,13 @@ class CrawlOptions:
     country: str = places.ALL_COUNTRIES
     state: str = ""                 # "" means every state in the country
     event_type: str = ""            # "" means every category but fairs
+    # The dashboard's multi-selects.  When set they win over the single
+    # state / event type above.
+    states: list[str] = field(default_factory=list)
+    event_types: list[str] = field(default_factory=list)
+    # Crawl only states within this many hours of (lat, lon).
+    radius_center: tuple[float, float] | None = None
+    radius_hours: float | None = None
     date_from: date | None = None
     date_to: date | None = None
     use_dates: bool = True
@@ -71,10 +93,26 @@ def weeks_between(start: date | None, end: date | None) -> int:
 
 def states_for(options: CrawlOptions) -> list[str]:
     """The listing-page slugs to crawl."""
+    if options.states:
+        slugs = []
+        for label in options.states:
+            place = places.by_label(label) or places.by_code(label)
+            if place is not None and place.slug not in slugs:
+                slugs.append(place.slug)
+        if slugs:
+            return slugs
     if options.state:
         place = places.by_label(options.state) or places.by_code(options.state)
         if place is not None:
             return [place.slug]
+    if options.radius_center is not None and options.radius_hours:
+        lat, lon = options.radius_center
+        from .. import business
+        within = business.states_within(
+            lat, lon, float(options.radius_hours),
+            circuity=config.ROAD_CIRCUITY, mph=config.AVG_MPH)
+        if within:
+            return list(within)
     if options.country == places.ALL_COUNTRIES:
         # No country chosen: keep the shipped shortlist, which is already
         # "states a day's drive from home" rather than all fifty.
@@ -83,6 +121,8 @@ def states_for(options: CrawlOptions) -> list[str]:
 
 
 def categories_for(options: CrawlOptions) -> set[str]:
+    if options.event_types:
+        return set(options.event_types)
     if options.event_type:
         return {options.event_type}
     return categories.default_selection()
@@ -132,24 +172,99 @@ class Progress:
         return 0.0 if self.total <= 0 else min(1.0, self.done / self.total)
 
 
+def _crawl_in_child(settings, results_path, messages, cancel) -> None:
+    """The child process: run the pipeline, post messages, exit.
+
+    Everything it sends is plain picklable data.  Progress is throttled to
+    a few messages a second, and the request counters ride along on a
+    timer so the status bar keeps moving through long, quiet stages.
+    """
+    from .. import persist, pipeline
+
+    started = time.monotonic()
+    fetchers: list = []
+    last_sent = [0.0]
+
+    def counters() -> dict:
+        return fetchers[0].stats() if fetchers else \
+            {"requests": 0, "cache_hits": 0, "failures": 0}
+
+    def report(stage: str, done: int, total: int, message: str):
+        now = time.monotonic()
+        # The final tick of a stage always goes; the ones between are
+        # coalesced, since the window only ever shows the newest.
+        if done < total and now - last_sent[0] < PROGRESS_INTERVAL:
+            return
+        last_sent[0] = now
+        stats = counters()
+        messages.put((PROGRESS, Progress(
+            stage=stage, done=done, total=total, message=message,
+            elapsed=now - started, requests=stats["requests"],
+            failures=stats["failures"])))
+
+    stop_ticker = threading.Event()
+
+    def ticker():
+        while not stop_ticker.wait(STATS_INTERVAL):
+            messages.put((STATS, counters()))
+
+    threading.Thread(target=ticker, name="crawl-stats", daemon=True).start()
+    try:
+        try:
+            scored = pipeline.run(settings, progress=report, cancel=cancel,
+                                  on_fetcher=fetchers.append)
+        except pipeline.Cancelled:
+            messages.put((CANCELLED, None))
+            return
+        except Exception as exc:                  # noqa: BLE001 - reported
+            messages.put((FAILED, f"{type(exc).__name__}: {exc}"))
+            return
+        saved = None
+        if results_path is not None:
+            try:
+                saved = persist.save_results(scored, results_path)
+            except OSError as exc:
+                messages.put((PROGRESS, Progress(
+                    stage="save", message=f"Could not save results: {exc}",
+                    elapsed=time.monotonic() - started)))
+        messages.put((FINISHED, {"scored": scored, "path": saved,
+                                 "elapsed": time.monotonic() - started,
+                                 "stats": counters()}))
+    finally:
+        stop_ticker.set()
+
+
+def _process_mode_default() -> bool:
+    return os.environ.get("FNSCRAPER_THREAD_CRAWL", "") not in ("1", "true", "yes")
+
+
 class ScrapeController:
     """Starts, stops and reports on one crawl at a time."""
 
-    def __init__(self, sink: Callable[[str, Any], None]):
+    def __init__(self, sink: Callable[[str, Any], None], *,
+                 use_process: bool | None = None):
         self.sink = sink
-        self.queue: queue.Queue[tuple[str, Any]] = queue.Queue()
+        self.use_process = _process_mode_default() if use_process is None \
+            else use_process
+        self.queue: Any = queue.Queue()
         self._thread: threading.Thread | None = None
-        self._cancel = threading.Event()
+        self._process = None
+        self._cancel: Any = threading.Event()
         self._started_at = 0.0
+        self._finished = True
+        self._stats: dict[str, int] = {}
         self.last_error: str | None = None
-        # The run builds its own Fetcher; it hands it back through
-        # pipeline.run's on_fetcher hook so the status bar can read the
-        # request counters as they climb.
+        # In thread mode the run builds its own Fetcher and hands it back
+        # through pipeline.run's on_fetcher hook so the status bar can read
+        # the request counters as they climb.  In process mode they arrive
+        # as STATS messages instead.
         self._fetcher = None
 
     # -- state ---------------------------------------------------------
     @property
     def running(self) -> bool:
+        if self._process is not None:
+            return not self._finished
         return self._thread is not None and self._thread.is_alive()
 
     @property
@@ -158,19 +273,31 @@ class ScrapeController:
 
     def stats(self) -> dict[str, int]:
         """Live request counters, zeroed before the first request goes out."""
-        if self._fetcher is None:
-            return {"requests": 0, "cache_hits": 0, "failures": 0}
-        return self._fetcher.stats()
+        if self._fetcher is not None:
+            return self._fetcher.stats()
+        if self._stats:
+            return dict(self._stats)
+        return {"requests": 0, "cache_hits": 0, "failures": 0}
 
     # -- control -------------------------------------------------------
     def start(self, settings: config.Settings,
               results_path: Path | None = None) -> bool:
         if self.running:
             return False
-        self._cancel = threading.Event()
         self._started_at = time.monotonic()
         self.last_error = None
         self._fetcher = None
+        self._stats = {}
+        self._finished = False
+        if self.use_process:
+            try:
+                return self._start_process(settings, results_path)
+            except Exception:                     # noqa: BLE001
+                # No usable multiprocessing here (an odd frozen build, a
+                # sandbox): a thread is slower on the UI but still works.
+                self._process = None
+        self._cancel = threading.Event()
+        self.queue = queue.Queue()
         self._thread = threading.Thread(
             target=self._run, args=(settings, results_path),
             name="fnscraper-crawl", daemon=True,
@@ -178,8 +305,30 @@ class ScrapeController:
         self._thread.start()
         return True
 
+    def _start_process(self, settings, results_path) -> bool:
+        context = mp.get_context("spawn")
+        self.queue = context.Queue()
+        self._cancel = context.Event()
+        self._process = context.Process(
+            target=_crawl_in_child,
+            args=(settings, results_path, self.queue, self._cancel),
+            name="fnscraper-crawl", daemon=True)
+        self._process.start()
+        return True
+
     def stop(self):
         self._cancel.set()
+
+    def kill(self, grace: float = 2.0):
+        """End the crawl now: used when the window closes mid-run."""
+        self._cancel.set()
+        process = self._process
+        if process is not None and process.is_alive():
+            process.join(grace)
+            if process.is_alive():
+                process.terminate()
+                process.join(1.0)
+        self._finished = True
 
     @property
     def stopping(self) -> bool:
@@ -227,14 +376,57 @@ class ScrapeController:
                                    "stats": self.stats()}))
 
     # -- pumping -------------------------------------------------------
-    def drain(self) -> None:
-        """Deliver every queued message.  Call from the Tk event loop."""
-        while True:
+    def drain(self, limit: int = 200) -> None:
+        """Deliver queued messages.  Call from the Tk event loop.
+
+        A burst of progress ticks collapses to the newest one: the window
+        only ever shows the latest, and repainting the status bar for each
+        of a hundred queued ticks is exactly the stall this avoids.
+        """
+        pending_progress = None
+        for _ in range(limit):
             try:
                 kind, payload = self.queue.get_nowait()
-            except queue.Empty:
-                return
+            except (queue.Empty, OSError, EOFError, ValueError):
+                break
+            if kind == STATS:
+                self._stats = dict(payload)
+                continue
+            if kind == PROGRESS:
+                pending_progress = payload
+                continue
+            if pending_progress is not None:
+                self.sink(PROGRESS, pending_progress)
+                pending_progress = None
+            if kind in (FINISHED, FAILED, CANCELLED):
+                self._finished = True
+                if kind == FINISHED and isinstance(payload, dict):
+                    self._stats = dict(payload.get("stats") or {})
             self.sink(kind, payload)
+        if pending_progress is not None:
+            self.sink(PROGRESS, pending_progress)
+        self._check_child()
+
+    def _check_child(self):
+        """A child that died without a word (killed, crashed) still ends the run."""
+        process = self._process
+        if process is None or self._finished or process.is_alive():
+            return
+        # Give the queue one last look: the final message can land just
+        # after the process exits.
+        deadline = time.monotonic() + 0.5
+        while time.monotonic() < deadline:
+            try:
+                kind, payload = self.queue.get(timeout=0.1)
+            except (queue.Empty, OSError, EOFError, ValueError):
+                continue
+            if kind in (FINISHED, FAILED, CANCELLED):
+                self._finished = True
+                self.sink(kind, payload)
+                return
+        self._finished = True
+        self.sink(FAILED, "The crawl process stopped unexpectedly "
+                          f"(exit code {process.exitcode}).")
 
 
 def default_results_path(output_dir: str | Path = "reports") -> Path:

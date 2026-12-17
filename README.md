@@ -83,23 +83,28 @@ include. On Linux, install `python3-tk` (Debian/Ubuntu) or `python3-tkinter`
 
 ## What is in the window
 
-**The rail on the left** is the search. Keyword, location, country, state,
-event type, a date range, and attendance bounds narrow what you are
-looking at; the four checkboxes decide whether dates and location are
-filters at all, whether a keyword has to match a whole word, and whether
-shows that have already happened stay on screen. **Scraping options** are
-the crawl itself — how many pages, how politely, how many at once, and
-which of the slow stages to run. **Organize & rank results by** reorders
-everything on screen.
+**The navigation rail** on the far left jumps between the dashboard, the
+table, calendar, map, charts, outreach, saved lists and the business
+pipeline. **Quick Actions** under it start or stop a crawl, resume the last
+run, export, and open the data folder. **Stop** ends the run at once: the
+crawl runs in its own process, so the window stays responsive while it
+works and a cancelled crawl is discarded rather than saved half-finished.
 
-**The toolbar** starts and stops a crawl, exports, and opens the data
-folder. **Stop** ends the run at the next request; a cancelled crawl is
-discarded rather than saved half-finished.
+**Search Filters** narrow what you are looking at: keyword, a radius around
+a city (or one state, or several), one or more event types, a date range,
+and attendance bounds. The toggles decide whether dates and location are
+filters at all, whether past shows stay on screen, and whether a keyword
+has to match a whole word. *Vendors* holds booth-fee and juried filters,
+*Advanced Filters* holds the crawl itself (pages, politeness, parallel
+requests, which slow stages to run). On a narrow window the filter column
+folds away; the filter button above the table brings it back.
 
-**Six tabs**: *Overview* (the headline numbers and the ranked table),
-*Table* (every column the scraper fills in), *Map* (each show plotted
-against home, with 5/10/15-hour drive rings), *Calendar* (which shows run
-on which days), *Charts*, and *Export*.
+**Seven tabs**: *Overview* (headline cards, the ranked table and the detail
+pane), *Table* (every column the scraper fills in), *Map* (each show plotted
+against home, with 5/10/15-hour drive rings), *Calendar*, *Charts*,
+*Pipeline* (a board of the shows you are working, from lead to booked, plus
+an outreach list) and *Export*. Star a row to save it; *Add to Pipeline* and
+*Email Promoter* in the detail pane feed the pipeline.
 
 <p align="center">
   <img src="docs/desktop-map.png" width="49%" alt="Map tab">
@@ -111,9 +116,9 @@ show across eight tabs — schedule, venue, the full financial breakdown,
 fees and deadlines, promoter contacts, what the model had to assume, and
 a raw dump of every field. Drag the bar above it to make it taller.
 
-**The status bar** shows the current stage, elapsed time, request and
-failure counts, and where the data is being written. Click the path to
-open that folder.
+**The status bar** shows the current stage, the last scrape, its duration,
+request and failure counts, and how many shows are saved and in the
+pipeline.
 
 ## What the columns mean
 
@@ -804,7 +809,7 @@ The desktop app is covered in two layers. `test_gui_viewmodel.py` and
 `test_gui_scrape.py` are plain unit tests over the filtering, ranking,
 pagination and settings-mapping code, and need no display.
 `test_gui_window.py` opens the real window and drives it — every tab,
-every ranking, search, paging, export, and a settings round trip. Those
+every ranking, search, starring and pipeline, export, narrow-window layout, and a settings round trip. Those
 skip themselves when there is no display, so a headless checkout still
 runs green; to include them:
 
