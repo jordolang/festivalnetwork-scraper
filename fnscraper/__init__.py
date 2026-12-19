@@ -1,3 +1,3 @@
 """FestivalNet profitability scraper for a traveling salsa vendor."""
 
-__version__ = "2.0.1"
+__version__ = "2.1.0"
