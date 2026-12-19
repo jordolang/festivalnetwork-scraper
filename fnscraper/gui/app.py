@@ -34,6 +34,7 @@ from . import icons, paths, places, scrape, theme as t, viewmodel as vm
 from . import workspace as wsmod
 from .boards import PipelinePanel
 from .controls import (Button, ChipBox, Dropdown, Field, IconButton,
+                       PasswordField,
                        MultiSelect, NavRail, NumberField, Panel, Popup,
                        RangeSlider, Segmented, StatCard, TabStrip, Toggle,
                        text_width)
@@ -658,8 +659,72 @@ class ScraperWindow(tk.Tk):
                                     height=32, anchor="w", font_spec=t.UI_SMALL,
                                     bg=bg)
         self.folder_button.pack(fill="x", padx=pad, pady=(0, 6))
+        self._build_pro_login(body, pad)
         self._build_sales_estimate(body, pad)
         self._advanced_count = 10
+
+    def _build_pro_login(self, body: tk.Frame, pad: int):
+        """FestivalNet Pro sign-in: real booth fees and promoter contacts."""
+        bg = body.cget("bg")
+        tk.Label(body, text="FESTIVALNET PRO LOGIN", bg=bg, fg=t.FG_DIM,
+                 font=t.UI_TINY_BOLD).pack(anchor="w", padx=pad, pady=(12, 4))
+        tk.Label(body, text=("Signs in before each scrape so real booth fees "
+                             "and promoter contacts replace the estimates. "
+                             "Saved on this computer only."),
+                 bg=bg, fg=t.FG_MUTED, font=t.UI_SMALL, wraplength=250,
+                 justify="left").pack(anchor="w", padx=pad, pady=(0, 4))
+        saved = self._read_pro_login()
+        self.pro_user = Field(body, placeholder="Username or email",
+                              value=saved.get("username", ""), icon="people",
+                              bg=bg)
+        self.pro_user.pack(fill="x", padx=pad, pady=(2, 4))
+        self.pro_password = PasswordField(body, placeholder="Password",
+                                  value=saved.get("password", ""),
+                                  bg=bg)
+        self.pro_password.pack(fill="x", padx=pad, pady=(0, 4))
+        box = tk.Frame(body, bg=bg)
+        box.pack(fill="x", padx=pad)
+        self.use_pro = self._plain_toggle(
+            box, "Sign in to Pro when scraping", bool(saved.get("enabled", True)))
+        Button(body, "Save login", self._save_pro_login, icon="save",
+               kind="ghost-dark", height=32, bg=bg).pack(
+            fill="x", padx=pad, pady=(6, 2))
+
+    def _read_pro_login(self) -> dict:
+        path = paths.pro_login_file()
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def pro_credentials(self) -> tuple[str | None, str | None]:
+        """The login to use for the next scrape, or (None, None)."""
+        if not self.use_pro.get():
+            return None, None
+        user = self.pro_user.get().strip()
+        password = self.pro_password.get()
+        if not user or not password:
+            return None, None
+        return user, password
+
+    def _save_pro_login(self):
+        path = paths.pro_login_file()
+        data = {"username": self.pro_user.get().strip(),
+                "password": self.pro_password.get(),
+                "enabled": self.use_pro.get()}
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            try:
+                path.chmod(0o600)          # readable by this user only
+            except OSError:
+                pass
+        except OSError as exc:
+            self.set_status(f"Could not save the Pro login: {exc}", t.RED)
+            return
+        self.set_status("Pro login saved. The next scrape signs in first.",
+                        t.GREEN)
 
     def _build_sales_estimate(self, body: tk.Frame, pad: int):
         """The three controls that keep revenue estimates honest."""
@@ -1865,6 +1930,7 @@ class ScraperWindow(tk.Tk):
             else:
                 radius_center = self._center_for(text)
             radius_hours = float(self.radius.get()) if radius_center else None
+        pro_user, pro_password = self.pro_credentials()
         return scrape.CrawlOptions(
             country=self.country.get() if mode == "state" else places.ALL_COUNTRIES,
             state="" if state == vm.ALL_STATES else state,
@@ -1890,6 +1956,8 @@ class ScraperWindow(tk.Tk):
             output_dir=str(self.output_dir),
             cache_dir=str(self.cache_root / "pages"),
             geocode_cache=str(self.cache_root / "geocode.json"),
+            username=pro_user,
+            password=pro_password,
         )
 
     def _start_scrape(self):
