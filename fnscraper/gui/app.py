@@ -2261,8 +2261,24 @@ class ScraperWindow(tk.Tk):
             self.set_status(f"Could not read the business profile: {exc}", t.RED)
             return
         self._fill_business_rows()
+        self._refill_from_profile()
+        self._rescore_loaded()
         self.set_status(f"Business profile reloaded: {config.BUSINESS_NAME}.",
                         t.GREEN)
+
+    def _refill_from_profile(self):
+        """Show what the reloaded profile says in the Settings fields."""
+        from .. import business
+        now = business.sales_settings(config)
+        self.sales_level.set(self.sales_level._fmt(now["estimate_level"]))
+        self.best_show.set(self.best_show._fmt(now["best_show_sales"]))
+        self.stock_value.set(self.stock_value._fmt(now["stock_value"]))
+        if not self.pro_user.get():
+            saved = self._read_pro_login()
+            if saved.get("username"):
+                self.pro_user.set(saved["username"])
+                self.pro_password.set(saved.get("password", ""))
+                self.use_pro.set(bool(saved.get("enabled", True)))
 
     # ------------------------------------------------------------------
     # settings persistence

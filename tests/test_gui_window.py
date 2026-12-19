@@ -691,3 +691,30 @@ def test_a_pro_login_in_business_json_fills_the_form(window, tmp_path,
         "username": "fromfile", "password": "pw"}}))
     monkeypatch.setenv(business.ENV_BUSINESS_FILE, str(profile))
     assert window._read_pro_login()["username"] == "fromfile"
+
+
+def test_reload_profile_fills_the_login_and_sales_fields(window, tmp_path,
+                                                         monkeypatch):
+    import importlib
+
+    from fnscraper import business, config
+
+    import os
+
+    previous = os.environ.get(business.ENV_BUSINESS_FILE)
+    profile = tmp_path / "business.json"
+    profile.write_text(json.dumps({
+        "sales": {"best_show_sales": 3000},
+        "festivalnet_pro": {"username": "fromfile", "password": "pw"}}))
+    monkeypatch.setenv(business.ENV_BUSINESS_FILE, str(profile))
+    try:
+        window._reload_business()
+        assert window.pro_user.get() == "fromfile"
+        assert window.pro_password.get() == "pw"
+        assert window.best_show.value() == 3000
+        assert max(r.scored.breakdown.gross_revenue
+                   for r in window.all_rows) < 3000
+    finally:
+        if previous is not None:
+            monkeypatch.setenv(business.ENV_BUSINESS_FILE, previous)
+        importlib.reload(config)
