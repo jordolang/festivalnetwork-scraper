@@ -323,7 +323,8 @@ class DetailPane(tk.Frame):
             (f"{unit.capitalize()}s sold", f"{b.jars_sold:,.0f}"),
         ], title="How the crowd was sized")
         _fields(right, [
-            ("Gross revenue", _money(b.gross_revenue)),
+            ("Crowd demand", _money(b.demand_revenue)),
+            ("Gross revenue (realistic)", _money(b.gross_revenue)),
             ("Cost of goods", _money(b.cogs)),
             ("Booth fee", _money(b.booth_fee, b.booth_fee_estimated)),
             ("Fuel", _money(b.fuel_cost)),

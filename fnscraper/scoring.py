@@ -4,7 +4,9 @@ The model estimates, for each event:
 
     buyers   = capture(attendance) x category fit x admission factor
                x competition factor x data-quality factor
-    revenue  = buyers x average order          (from the deal ladder)
+    demand   = buyers x average order x sales level
+    revenue  = realistic_sales(demand)   (levels off at your best show)
+    buyers   = revenue / average order   (what the booth actually serves)
     jars     = buyers x jars per order         (a $25 order is 3 jars)
     cogs     = buyers x cost of goods per order
     cost     = booth fee + fuel + lodging + meals          (out of pocket)
@@ -154,7 +156,21 @@ def score_event(event: Event) -> ScoredEvent:
     # $25 average order is the 3-for-$25 deal, so it moves three jars.
     # Dividing revenue by the single-jar price would call that 2.5 jars and
     # quietly understate the salsa consumed to earn it.
-    b.gross_revenue = b.est_buyers * config.avg_sale()
+    # Demand is what the crowd *could* buy; realistic_sales() turns it into
+    # what one booth actually sells (see config: the best-show ceiling and
+    # the stock in the van), and the dial scales demand up or down first.
+    avg = config.avg_sale()
+    level = config.SALES_LEVEL if config.SALES_LEVEL is not None else 1.0
+    b.demand_revenue = b.est_buyers * avg * max(level, 0.0)
+    b.gross_revenue = config.realistic_sales(b.demand_revenue)
+    b.est_buyers = b.gross_revenue / avg if avg > 0 else 0.0
+    ceiling = config.BEST_SHOW_SALES or 0.0
+    if config.STOCK_VALUE and b.gross_revenue >= config.STOCK_VALUE - 0.005:
+        b.notes.append(f"sales capped at the ${config.STOCK_VALUE:,.0f} of "
+                       "product you bring")
+    elif ceiling > 0 and b.demand_revenue > ceiling:
+        b.notes.append(f"crowd could buy ${b.demand_revenue:,.0f}; estimate "
+                       f"held under your ${ceiling:,.0f} best show")
     b.jars_sold = b.est_buyers * config.jars_per_order()
     b.cogs = b.est_buyers * config.cogs_per_order()
 

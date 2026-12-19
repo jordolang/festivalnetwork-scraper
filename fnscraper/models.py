@@ -242,7 +242,8 @@ class ScoreBreakdown:
     quality_factor: float = 1.0
 
     est_buyers: float = 0.0
-    gross_revenue: float = 0.0
+    demand_revenue: float = 0.0      # what the crowd could buy, uncapped
+    gross_revenue: float = 0.0       # the realistic sales estimate
     cogs: float = 0.0
 
     booth_fee: float = 0.0

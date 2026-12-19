@@ -29,6 +29,7 @@ from urllib.parse import quote
 
 from .. import __version__, categories, config
 from ..models import ScoredEvent
+from ..scoring import score_event
 from . import icons, paths, places, scrape, theme as t, viewmodel as vm
 from . import workspace as wsmod
 from .boards import PipelinePanel
@@ -657,7 +658,85 @@ class ScraperWindow(tk.Tk):
                                     height=32, anchor="w", font_spec=t.UI_SMALL,
                                     bg=bg)
         self.folder_button.pack(fill="x", padx=pad, pady=(0, 6))
+        self._build_sales_estimate(body, pad)
         self._advanced_count = 10
+
+    def _build_sales_estimate(self, body: tk.Frame, pad: int):
+        """The three controls that keep revenue estimates honest."""
+        from .. import business
+        bg = body.cget("bg")
+        tk.Label(body, text="SALES ESTIMATE", bg=bg, fg=t.FG_DIM,
+                 font=t.UI_TINY_BOLD).pack(anchor="w", padx=pad, pady=(12, 4))
+        tk.Label(body, text=("No show is estimated above your best show, and "
+                             "never above the product you bring. Turn the "
+                             "level down if estimates still read high, up if "
+                             "they read low."),
+                 bg=bg, fg=t.FG_MUTED, font=t.UI_SMALL, wraplength=250,
+                 justify="left").pack(anchor="w", padx=pad, pady=(0, 4))
+        now = business.sales_settings(config)
+        self.sales_level = self._number_row(
+            body, "Estimate level (%)", now["estimate_level"], 10, 300, 5,
+            pad=pad)
+        self.best_show = self._number_row(
+            body, "Best show sales ($)", now["best_show_sales"], 0, 100_000,
+            250, pad=pad)
+        self.stock_value = self._number_row(
+            body, "Product you bring ($)", now["stock_value"], 0, 200_000,
+            500, pad=pad)
+        for field in (self.sales_level, self.best_show, self.stock_value):
+            field.entry.bind("<Return>", lambda _e: self._apply_sales_estimate())
+        Button(body, "Apply to estimates", self._apply_sales_estimate,
+               icon="refresh", kind="ghost-dark", height=32,
+               bg=bg).pack(fill="x", padx=pad, pady=(6, 2))
+        self.sales_summary = tk.Label(body, text="", bg=bg, fg=t.FG_MUTED,
+                                      font=t.UI_SMALL, wraplength=250,
+                                      justify="left")
+        self.sales_summary.pack(anchor="w", padx=pad, pady=(2, 6))
+
+    def sales_estimate_values(self) -> dict[str, float]:
+        return {
+            "estimate_level": max(self.sales_level.value(), 0.0),
+            "best_show_sales": max(self.best_show.value(), 0.0),
+            "stock_value": max(self.stock_value.value(), 0.0),
+        }
+
+    def _apply_sales_estimate(self):
+        """Save the controls to the business profile and re-score."""
+        from .. import business
+        values = self.sales_estimate_values()
+        try:
+            business.save_sales(values)
+            config.reload_business()
+        except Exception as exc:                  # noqa: BLE001 - shown
+            self.set_status(f"Could not save the sales estimate: {exc}", t.RED)
+            return
+        self._rescore_loaded()
+        self.set_status(
+            f"Estimates updated: level {values['estimate_level']:g}%, "
+            f"best show ${values['best_show_sales']:,.0f}, "
+            f"stock ${values['stock_value']:,.0f}.", t.GREEN)
+
+    def _rescore_loaded(self):
+        if not self.all_rows:
+            self._update_sales_summary()
+            return
+        selected = self.detail.row.key if self.detail.row is not None else None
+        self.set_results([r.scored for r in self.all_rows],
+                         sample=self.sample_data, source=self.results_path)
+        if selected and any(r.key == selected for r in self.rows):
+            self.grid_view.select_key(selected, notify=True)
+
+    def _update_sales_summary(self):
+        label = getattr(self, "sales_summary", None)
+        if label is None:
+            return
+        revenue = sorted(r.scored.breakdown.gross_revenue for r in self.all_rows)
+        if not revenue:
+            label.configure(text="")
+            return
+        mid = revenue[len(revenue) // 2]
+        label.configure(text=(f"{len(revenue):,} shows: ${revenue[0]:,.0f} to "
+                              f"${revenue[-1]:,.0f}, typical ${mid:,.0f}."))
 
     def _plain_toggle(self, parent, text: str, value: bool) -> Toggle:
         toggle = Toggle(parent, text, value, bg=parent.cget("bg"))
@@ -1274,7 +1353,11 @@ class ScraperWindow(tk.Tk):
 
     def set_results(self, scored: list[ScoredEvent], *, sample: bool = False,
                     source: Path | None = None):
+        # Always score with today's model: a results file saved before the
+        # sales-estimate settings changed still carries the old numbers.
+        scored = [score_event(s.event) for s in scored]
         self.all_rows = vm.build_rows(scored)
+        self._update_sales_summary()
         self._center_cache.clear()
         self.sample_data = sample
         self.results_path = source

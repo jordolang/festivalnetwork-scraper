@@ -242,3 +242,26 @@ def test_config_import_is_side_effect_free_without_a_file(monkeypatch, tmp_path)
     finally:
         monkeypatch.undo()
         importlib.reload(config)
+
+
+def test_sales_controls_round_trip(tmp_path, monkeypatch):
+    import importlib
+    from fnscraper import business, config
+    path = tmp_path / "business.json"
+    path.write_text('{"business_name": "Keep Me"}', encoding="utf-8")
+    monkeypatch.setenv(business.ENV_BUSINESS_FILE, str(path))
+    business.save_sales({"estimate_level": 80, "best_show_sales": 4000,
+                         "stock_value": 6000})
+    data = business.load()
+    assert data["business_name"] == "Keep Me"
+    try:
+        config.reload_business()
+        assert config.SALES_LEVEL == 0.8
+        assert config.BEST_SHOW_SALES == 4000
+        assert config.STOCK_VALUE == 6000
+        assert business.sales_settings(config) == {
+            "estimate_level": 80.0, "best_show_sales": 4000.0,
+            "stock_value": 6000.0}
+    finally:
+        monkeypatch.undo()          # back to the suite's "no business.json"
+        importlib.reload(config)

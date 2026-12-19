@@ -7,6 +7,7 @@ ranking events against each other, not predicting exact dollars.
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 from dataclasses import dataclass, field
@@ -226,6 +227,49 @@ MIN_CAPTURE_RATE = None
 # One booth can only ring up so many sales in a day, no matter how big
 # the crowd — this caps mega-event projections at physical reality.
 MAX_DAILY_TRANSACTIONS = 150
+
+# ---------------------------------------------------------------------------
+# Keeping the sales estimate realistic (Settings -> Sales estimate)
+# ---------------------------------------------------------------------------
+# The crowd model above measures *demand*: how many people a show could put
+# in front of the booth.  Real sales stop well short of that.  One table,
+# one line, the stock in the van and the hours in a day mean even the best
+# shows top out — this booth has never sold more than about $5,000 at a
+# single show, and $4,500 is a very good one.  So demand is turned into
+# sales on a curve that rises with the crowd but levels off as it nears
+# BEST_SHOW_SALES and never passes it:
+#
+#     sales = BEST_SHOW_SALES x (1 - e^(-demand / BEST_SHOW_SALES))
+#
+# A show with demand equal to the ceiling is estimated at 63% of it; it
+# takes demand three times the ceiling to reach 95%.  Small shows are
+# barely touched, big ones keep their order but can't run away.
+#
+# SALES_LEVEL is the one dial for "the model reads high (or low) for us":
+# 0.80 trims every show's demand by 20% before the curve, 1.20 adds 20%.
+# The ceiling still holds either way.
+SALES_LEVEL = 1.00
+
+# The most a single show is ever estimated to sell, in dollars.  0 or None
+# switches the curve off (raw demand, the old behaviour).
+BEST_SHOW_SALES = 4_500.0
+
+# Retail value of the product you load for a show.  Sales can never exceed
+# what is in the van, so this is a hard cap applied after the curve.  0 or
+# None means no limit.
+STOCK_VALUE = 7_000.0
+
+
+def realistic_sales(demand: float) -> float:
+    """Dollars a show is expected to sell, given its demand in dollars."""
+    demand = max(demand, 0.0)
+    ceiling = BEST_SHOW_SALES or 0.0
+    sales = (ceiling * (1.0 - math.exp(-demand / ceiling))
+             if ceiling > 0 else demand)
+    if STOCK_VALUE and STOCK_VALUE > 0:
+        sales = min(sales, STOCK_VALUE)
+    return sales
+
 
 # Exhibitor competition: buyers get divided across booths.  An event with
 # few exhibitors per 1000 attendees is better for each vendor.
