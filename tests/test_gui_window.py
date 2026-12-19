@@ -626,3 +626,31 @@ def test_detail_and_highlight_move_together_when_the_shown_row_is_hidden(window)
     window.update()
     assert window.detail.row.key == window.rows[0].key
     assert window.grid_view.selected_key == window.rows[0].key
+
+
+def test_sales_estimate_controls_rescore_the_loaded_shows(window, tmp_path,
+                                                          monkeypatch):
+    import importlib
+
+    from fnscraper import business, config
+
+    import os
+
+    profile = tmp_path / "business.json"
+    previous = os.environ.get(business.ENV_BUSINESS_FILE)
+    monkeypatch.setenv(business.ENV_BUSINESS_FILE, str(profile))
+    try:
+        top = max(r.scored.breakdown.gross_revenue for r in window.all_rows)
+        assert top < config.BEST_SHOW_SALES
+        window.best_show.set("2000")
+        window.sales_level.set("80")
+        window._apply_sales_estimate()
+        window.update()
+        assert json.loads(profile.read_text())["sales"]["best_show_sales"] == 2000
+        new_top = max(r.scored.breakdown.gross_revenue for r in window.all_rows)
+        assert new_top < 2000 < top
+        assert "typical" in window.sales_summary.cget("text")
+    finally:
+        if previous is not None:      # the suite's "no business.json"
+            monkeypatch.setenv(business.ENV_BUSINESS_FILE, previous)
+        importlib.reload(config)

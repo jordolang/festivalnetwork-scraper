@@ -127,6 +127,7 @@ def apply(cfg, data: dict[str, Any] | None = None) -> dict[str, Any]:
     _apply_product(cfg, data.get("product"))
     _apply_travel(cfg, data.get("travel"))
     _apply_planning(cfg, data.get("planning"))
+    _apply_sales(cfg, data.get("sales"))
 
     states = data.get("states")
     if isinstance(states, list) and states:
@@ -245,6 +246,45 @@ def _apply_planning(cfg, planning: Any) -> None:
     jobs = _num(planning.get("parallel_fetches"))
     if jobs and jobs >= 1:
         _set(cfg, "DEFAULT_JOBS", int(jobs))
+
+
+def _apply_sales(cfg, sales: Any) -> None:
+    """The sales-estimate controls from the Settings panel.
+
+    ``estimate_level`` is a percentage (100 = the model as-is) because
+    that is how the panel shows it; the config keeps a plain multiplier.
+    """
+    if not isinstance(sales, dict):
+        return
+    level = _num(sales.get("estimate_level"))
+    if level is not None and level >= 0:
+        _set(cfg, "SALES_LEVEL", level / 100.0)
+    best = _num(sales.get("best_show_sales"))
+    if best is not None and best >= 0:
+        _set(cfg, "BEST_SHOW_SALES", best)
+    stock = _num(sales.get("stock_value"))
+    if stock is not None and stock >= 0:
+        _set(cfg, "STOCK_VALUE", stock)
+
+
+def sales_settings(cfg) -> dict[str, float]:
+    """The current sales-estimate controls, in business.json's terms."""
+    return {
+        "estimate_level": round((cfg.SALES_LEVEL or 0.0) * 100.0, 1),
+        "best_show_sales": float(cfg.BEST_SHOW_SALES or 0.0),
+        "stock_value": float(cfg.STOCK_VALUE or 0.0),
+    }
+
+
+def save_sales(values: dict[str, float],
+               root: str | os.PathLike | None = None) -> Path:
+    """Store the sales-estimate controls, keeping the rest of the file."""
+    data = load(root)
+    sales = data.get("sales") if isinstance(data.get("sales"), dict) else {}
+    sales.update({k: v for k, v in values.items()
+                  if k in ("estimate_level", "best_show_sales", "stock_value")})
+    data["sales"] = sales
+    return save(data, root)
 
 
 # ---------------------------------------------------------------------------

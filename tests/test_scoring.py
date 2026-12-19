@@ -9,6 +9,18 @@ from fnscraper.pipeline import group_by_weekend
 from fnscraper.scoring import score_event
 
 
+@pytest.fixture
+def no_ceiling(monkeypatch):
+    """Score raw demand: the best-show curve and stock cap switched off.
+
+    The demand model's own properties (sub-linear crowds, chips leaving
+    the jar count alone) are about demand; the ceiling deliberately bends
+    them once a show gets big, and has tests of its own below.
+    """
+    monkeypatch.setattr(config, "BEST_SHOW_SALES", None)
+    monkeypatch.setattr(config, "STOCK_VALUE", None)
+
+
 def make_event(**kw) -> Event:
     base = dict(
         event_id="1", name="Test Fest", url="u", category_slug="Craft-Shows",
@@ -157,7 +169,7 @@ def test_an_order_mix_off_the_ladder_is_rejected(monkeypatch):
         config.avg_sale()
 
 
-def test_conversion_scales_sublinearly_with_the_gate():
+def test_conversion_scales_sublinearly_with_the_gate(no_ceiling):
     # Hold booths-per-head and every demand multiplier constant; only the
     # gate doubles.  Buyers rise by 2**CAPTURE_EXPONENT, not 2x — one booth
     # can't work a crowd twice as hard (diminishing returns on crowd size).
@@ -315,7 +327,7 @@ def test_package_pricing_costs_more_goods_than_single_jars_would():
     assert salsa_cogs == pytest.approx(naive_cogs * 1.2)  # 3 jars vs 2.5
 
 
-def test_repricing_a_deal_moves_revenue_but_not_the_goods(monkeypatch):
+def test_repricing_a_deal_moves_revenue_but_not_the_goods(monkeypatch, no_ceiling):
     """Charging more for the same 3-jar deal does not consume more salsa."""
     base = score_event(make_event()).breakdown
     monkeypatch.setattr(config, "PRICE_LADDER",
@@ -380,7 +392,7 @@ def test_an_attach_rate_adds_revenue_and_cost(monkeypatch):
     assert config.jars_per_order() == 3.0
 
 
-def test_attached_chips_raise_profit(monkeypatch):
+def test_attached_chips_raise_profit(monkeypatch, no_ceiling):
     base = score_event(make_event()).breakdown
     monkeypatch.setattr(config, "CHIPS_ATTACH_RATE", 0.25)
     withchips = score_event(make_event()).breakdown
@@ -390,8 +402,80 @@ def test_attached_chips_raise_profit(monkeypatch):
     assert gain == pytest.approx(base.est_buyers * lift * 2.00)
 
 
-def test_chips_never_touch_the_jar_count(monkeypatch):
+def test_chips_never_touch_the_jar_count(monkeypatch, no_ceiling):
     base = score_event(make_event()).breakdown
     monkeypatch.setattr(config, "CHIPS_ATTACH_RATE", 0.75)
     heavy = score_event(make_event()).breakdown
     assert heavy.jars_sold == pytest.approx(base.jars_sold)
+
+
+# ---------------------------------------------------------------------------
+# Realistic sales: the best-show ceiling, the stock cap and the level dial
+# ---------------------------------------------------------------------------
+
+def test_no_show_is_estimated_above_the_best_show():
+    for attendance in (5_000, 50_000, 250_000, 1_000_000):
+        b = score_event(make_event(attendance=attendance, exhibitors=60,
+                                   end_date=date(2026, 7, 20))).breakdown
+        assert b.gross_revenue < config.BEST_SHOW_SALES
+
+
+def test_the_ceiling_keeps_bigger_shows_ahead():
+    small = score_event(make_event(attendance=20_000, exhibitors=60)).breakdown
+    big = score_event(make_event(attendance=80_000, exhibitors=60,
+                                 end_date=date(2026, 7, 13))).breakdown
+    assert small.gross_revenue < big.gross_revenue < config.BEST_SHOW_SALES
+
+
+def test_a_small_show_is_barely_touched():
+    b = score_event(make_event(attendance=1_500, exhibitors=30)).breakdown
+    assert b.gross_revenue == pytest.approx(b.demand_revenue, rel=0.15)
+
+
+def test_a_mega_fair_that_used_to_read_15k_now_reads_under_the_ceiling():
+    # Ten days at the old throughput cap was 1,500 orders, about $38,000.
+    b = score_event(make_event(attendance=400_000, exhibitors=300,
+                               end_date=date(2026, 7, 20))).breakdown
+    assert b.demand_revenue > 10_000
+    assert b.gross_revenue <= config.BEST_SHOW_SALES
+    assert any("best show" in n for n in b.notes)
+
+
+def test_buyers_jars_and_goods_follow_the_realistic_sales():
+    b = score_event(make_event(attendance=100_000, exhibitors=60)).breakdown
+    assert b.est_buyers * config.avg_sale() == pytest.approx(b.gross_revenue)
+    assert b.jars_sold == pytest.approx(b.est_buyers * config.jars_per_order())
+    assert b.cogs == pytest.approx(b.est_buyers * config.cogs_per_order())
+
+
+def test_the_level_dial_moves_every_estimate(monkeypatch):
+    base = score_event(make_event()).breakdown
+    monkeypatch.setattr(config, "SALES_LEVEL", 0.8)
+    low = score_event(make_event()).breakdown
+    monkeypatch.setattr(config, "SALES_LEVEL", 1.3)
+    high = score_event(make_event()).breakdown
+    assert low.gross_revenue < base.gross_revenue < high.gross_revenue
+    assert low.demand_revenue == pytest.approx(base.demand_revenue * 0.8)
+
+
+def test_the_dial_cannot_push_past_the_ceiling(monkeypatch):
+    monkeypatch.setattr(config, "SALES_LEVEL", 3.0)
+    b = score_event(make_event(attendance=300_000, exhibitors=60)).breakdown
+    assert b.gross_revenue < config.BEST_SHOW_SALES
+
+
+def test_sales_never_exceed_the_stock_you_bring(monkeypatch):
+    monkeypatch.setattr(config, "BEST_SHOW_SALES", 20_000.0)
+    monkeypatch.setattr(config, "STOCK_VALUE", 2_000.0)
+    b = score_event(make_event(attendance=300_000, exhibitors=60)).breakdown
+    assert b.gross_revenue == pytest.approx(2_000.0)
+    assert any("product you bring" in n for n in b.notes)
+
+
+def test_a_lower_ceiling_lowers_big_shows_more_than_small_ones(monkeypatch):
+    small0 = score_event(make_event(attendance=1_500)).breakdown.gross_revenue
+    big0 = score_event(make_event(attendance=90_000)).breakdown.gross_revenue
+    monkeypatch.setattr(config, "BEST_SHOW_SALES", 3_000.0)
+    small1 = score_event(make_event(attendance=1_500)).breakdown.gross_revenue
+    big1 = score_event(make_event(attendance=90_000)).breakdown.gross_revenue
+    assert big1 / big0 < small1 / small0 <= 1.0
