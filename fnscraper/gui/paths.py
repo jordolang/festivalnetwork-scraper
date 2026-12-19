@@ -77,6 +77,11 @@ def settings_file() -> Path:
     return config_dir() / "window-settings.json"
 
 
+def pro_login_file() -> Path:
+    """The FestivalNet Pro sign-in, kept on this computer only."""
+    return config_dir() / "pro-login.json"
+
+
 # st_flags bit macOS sets on a file whose contents live only in the cloud
 # (iCloud Drive with "Optimize Mac Storage", or any File Provider).  Reading
 # such a file blocks inside read() until the download finishes — which can

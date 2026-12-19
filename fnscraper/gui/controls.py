@@ -1177,6 +1177,31 @@ class Field(Surface):
         self.entry.configure(state="normal" if enabled else "disabled")
 
 
+class PasswordField(Field):
+    """A Field that masks what is typed but still shows its placeholder."""
+
+    MASK = "\u2022"
+
+    def _mask(self):
+        self.entry.configure(show="" if self._showing_placeholder else self.MASK)
+
+    def _show_placeholder(self):
+        super()._show_placeholder()
+        self._mask()
+
+    def _focus_in(self, _event=None):
+        super()._focus_in(_event)
+        self._mask()
+
+    def set(self, value: str):
+        super().set(value)
+        self._mask()
+
+    def get(self) -> str:
+        # Passwords keep their spaces; only the placeholder reads as empty.
+        return "" if self._showing_placeholder else self.var.get()
+
+
 class NumberField(Field):
     """A Field that holds a number, with arrow-key and wheel stepping."""
 

@@ -654,3 +654,21 @@ def test_sales_estimate_controls_rescore_the_loaded_shows(window, tmp_path,
         if previous is not None:      # the suite's "no business.json"
             monkeypatch.setenv(business.ENV_BUSINESS_FILE, previous)
         importlib.reload(config)
+
+
+def test_pro_login_is_saved_locally_and_used_for_the_crawl(window, tmp_path):
+    from fnscraper.gui import paths
+
+    assert window.crawl_options().username is None
+    window.pro_user.set("someone")
+    assert window.pro_password.entry.cget("show") == ""   # placeholder visible
+    window.pro_password.set("secret")
+    assert window.pro_password.entry.cget("show") == "\u2022"
+    window._save_pro_login()
+    saved = json.loads(paths.pro_login_file().read_text())
+    assert saved["username"] == "someone" and saved["password"] == "secret"
+    assert str(paths.pro_login_file()).startswith(str(tmp_path))
+    options = window.crawl_options()
+    assert (options.username, options.password) == ("someone", "secret")
+    window.use_pro.set(False)
+    assert window.crawl_options().password is None
