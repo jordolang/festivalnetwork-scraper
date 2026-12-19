@@ -411,10 +411,7 @@ class ScraperWindow(tk.Tk):
             self.keyword.entry.focus_set()
             return
         if key == "settings":
-            self._open_filters(True)
-            self.filter_mode.set("events", notify=True)
-            self._set_advanced(True)
-            self.after_idle(lambda: self._filter_scroll.canvas.yview_moveto(1.0))
+            self.show_business_settings()
             return
         if key == "saved":
             self._set_only_saved(True)
@@ -659,9 +656,13 @@ class ScraperWindow(tk.Tk):
                                     height=32, anchor="w", font_spec=t.UI_SMALL,
                                     bg=bg)
         self.folder_button.pack(fill="x", padx=pad, pady=(0, 6))
-        self._build_pro_login(body, pad)
-        self._build_sales_estimate(body, pad)
         self._advanced_count = 10
+
+    def show_business_settings(self):
+        """Open the panel with the Pro login and the sales estimate."""
+        self._open_filters(True)
+        self.filter_mode.set("business", notify=True)
+        self.after_idle(lambda: self._filter_scroll.canvas.yview_moveto(0))
 
     def _build_pro_login(self, body: tk.Frame, pad: int):
         """FestivalNet Pro sign-in: real booth fees and promoter contacts."""
@@ -691,12 +692,21 @@ class ScraperWindow(tk.Tk):
             fill="x", padx=pad, pady=(6, 2))
 
     def _read_pro_login(self) -> dict:
+        """The saved login; else the one in business.json, if any."""
         path = paths.pro_login_file()
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return {}
-        return data if isinstance(data, dict) else {}
+            data = None
+        if isinstance(data, dict) and data.get("username"):
+            return data
+        from .. import business
+        pro = business.load().get("festivalnet_pro")
+        if isinstance(pro, dict) and pro.get("username"):
+            return {"username": str(pro.get("username", "")),
+                    "password": str(pro.get("password", "")),
+                    "enabled": bool(pro.get("enabled", True))}
+        return {}
 
     def pro_credentials(self) -> tuple[str | None, str | None]:
         """The login to use for the next scrape, or (None, None)."""
@@ -849,6 +859,10 @@ class ScraperWindow(tk.Tk):
     def _build_business_panel(self, body: tk.Frame, pad: int):
         bg = body.cget("bg")
         self.business_body = body
+        self._build_pro_login(body, pad)
+        self._build_sales_estimate(body, pad)
+        tk.Label(body, text="BUSINESS PROFILE", bg=bg, fg=t.FG_DIM,
+                 font=t.UI_TINY_BOLD).pack(anchor="w", padx=pad, pady=(14, 0))
         self._business_rows = tk.Frame(body, bg=bg)
         self._business_rows.pack(fill="x", padx=pad, pady=(6, 0))
         Button(body, "Edit business profile…", self._open_business_file,
@@ -1770,8 +1784,12 @@ class ScraperWindow(tk.Tk):
 
     def _settings_menu(self):
         popup = Popup(self.gear_button, 250)
-        popup.add("Scraping options…", lambda: self._on_nav("settings"),
+        popup.add("Pro login & sales estimate…", lambda: self._on_nav("settings"),
                   icon="gear")
+        popup.add("Scraping options…", lambda: (
+            self._open_filters(True),
+            self.filter_mode.set("events", notify=True),
+            self._set_advanced(True)), icon="filter")
         popup.add("Choose data folder…", self._choose_output_dir, icon="folder")
         popup.add("Business profile", lambda: (
             self._open_filters(True),
