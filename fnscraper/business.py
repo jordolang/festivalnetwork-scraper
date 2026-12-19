@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +53,13 @@ def business_path(root: str | os.PathLike | None = None) -> Path:
     override = os.environ.get(ENV_BUSINESS_FILE)
     if override:
         return Path(override).expanduser()
+    if getattr(sys, "frozen", False):
+        # Inside the installed app the "project root" is the read-only
+        # bundle (and on Windows a folder replaced on every update), so a
+        # profile saved there is lost or never written.  Keep it with the
+        # app's other settings instead.
+        from .gui.paths import config_dir
+        return config_dir() / BUSINESS_FILE
     return PROJECT_ROOT / BUSINESS_FILE
 
 

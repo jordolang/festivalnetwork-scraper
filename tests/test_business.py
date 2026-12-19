@@ -265,3 +265,15 @@ def test_sales_controls_round_trip(tmp_path, monkeypatch):
     finally:
         monkeypatch.undo()          # back to the suite's "no business.json"
         importlib.reload(config)
+
+
+def test_installed_app_keeps_the_profile_with_its_settings(tmp_path, monkeypatch):
+    import sys
+
+    from fnscraper import business
+    from fnscraper.gui import paths
+
+    monkeypatch.delenv(business.ENV_BUSINESS_FILE, raising=False)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(paths, "config_dir", lambda: tmp_path / "cfg")
+    assert business.business_path() == tmp_path / "cfg" / "business.json"
