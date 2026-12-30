@@ -109,6 +109,14 @@ def _num(value: Any) -> float | None:
     return float(value) if math.isfinite(value) else None
 
 
+# Constants where None is a real setting ("no cap" / "not used").  A null
+# for any other constant in the "advanced" block is ignored.
+NULLABLE_CONSTANTS = frozenset({
+    "MAX_DAILY_TRANSACTIONS", "MIN_CAPTURE_RATE", "BATCH_JARS",
+    "BEST_SHOW_SALES", "STOCK_VALUE", "SALES_LEVEL",
+})
+
+
 def _set(cfg, name: str, value: Any) -> None:
     setattr(cfg, name, value)
 
@@ -149,8 +157,14 @@ def apply(cfg, data: dict[str, Any] | None = None) -> dict[str, Any]:
     advanced = data.get("advanced")
     if isinstance(advanced, dict):
         for key, value in advanced.items():
-            if key.isupper() and hasattr(cfg, key):
-                _set(cfg, key, value)
+            if not (key.isupper() and hasattr(cfg, key)):
+                continue
+            # null only means "off" for the constants built to read None
+            # that way; anywhere else it would crash the model mid-crawl
+            # (None * int), so the default is kept instead.
+            if value is None and key not in NULLABLE_CONSTANTS:
+                continue
+            _set(cfg, key, value)
 
     # Derived values that were computed when the module was imported have
     # to be recomputed now, or they keep quoting the old defaults.

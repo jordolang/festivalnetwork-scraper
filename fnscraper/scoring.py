@@ -146,8 +146,11 @@ def score_event(event: Event) -> ScoredEvent:
                 f"conversion held at the {config.MIN_CAPTURE_RATE:.3%} floor "
                 "(1 sale per 40 attendees)"
             )
-    throughput_cap = config.MAX_DAILY_TRANSACTIONS * days
-    if b.est_buyers > throughput_cap:
+    # None (or 0) switches the booth-throughput cap off; business.json's
+    # "advanced" block can set it to null.
+    per_day = config.MAX_DAILY_TRANSACTIONS
+    throughput_cap = per_day * days if per_day else None
+    if throughput_cap is not None and b.est_buyers > throughput_cap:
         b.est_buyers = throughput_cap
         b.notes.append(
             f"sales capped at booth throughput ({config.MAX_DAILY_TRANSACTIONS}/day)"

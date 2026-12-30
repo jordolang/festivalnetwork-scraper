@@ -479,3 +479,12 @@ def test_a_lower_ceiling_lowers_big_shows_more_than_small_ones(monkeypatch):
     small1 = score_event(make_event(attendance=1_500)).breakdown.gross_revenue
     big1 = score_event(make_event(attendance=90_000)).breakdown.gross_revenue
     assert big1 / big0 < small1 / small0 <= 1.0
+
+
+def test_no_throughput_cap_when_it_is_switched_off(monkeypatch):
+    # business.json's "advanced" block can set MAX_DAILY_TRANSACTIONS to
+    # null; that used to crash every crawl with None * int.
+    monkeypatch.setattr(config, "MAX_DAILY_TRANSACTIONS", None)
+    s = score_event(make_event(attendance=200_000))
+    assert s.breakdown.est_buyers > 0
+    assert not any("throughput" in n for n in s.breakdown.notes)
