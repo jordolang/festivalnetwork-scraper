@@ -1,4 +1,4 @@
-"""The Map, Calendar, Charts and Export tabs.
+"""The Calendar, Charts and Export tabs (and the Map tab, from mapview).
 
 All four are drawn on canvases that repaint on resize, so the window has
 no fixed layout and no image assets to ship.
@@ -7,7 +7,6 @@ no fixed layout and no image assets to ship.
 from __future__ import annotations
 
 import calendar as calendar_module
-import math
 import os
 import subprocess
 import sys
@@ -17,13 +16,10 @@ from pathlib import Path
 from tkinter import filedialog
 from typing import Callable, Sequence
 
-from .. import config
-from . import icons, theme as t
+from . import theme as t
 from .viewmodel import Row, compact_money, format_value
 from .widgets import (CheckBox, FlatButton, IconButton, RadioGroup, RadioItem,
                       ScrollFrame, SectionTitle, TextField, Tooltip, bind_wheel)
-
-MILES_PER_DEGREE = 69.0
 
 
 def open_folder(path: Path) -> bool:
@@ -46,143 +42,8 @@ def open_folder(path: Path) -> bool:
 # Map
 # ---------------------------------------------------------------------------
 
-class MapPanel(tk.Frame):
-    """Every result plotted against home, with drive-time rings."""
-
-    def __init__(self, parent: tk.Misc,
-                 on_select: Callable[[Row], None] | None = None, **kw):
-        super().__init__(parent, bg=t.BG, **kw)
-        self.rows: list[Row] = []
-        self.on_select = on_select
-        self._points: list[tuple[float, float, Row]] = []
-        self.canvas = tk.Canvas(self, bg=t.BG_PANEL, highlightthickness=0, bd=0)
-        self.canvas.pack(fill="both", expand=True, padx=12, pady=12)
-        self.canvas.bind("<Configure>", lambda _e: self.redraw())
-        self.canvas.bind("<Motion>", self._hover)
-        self.canvas.bind("<Button-1>", self._click)
-        self._tip: int | None = None
-
-    def set_rows(self, rows: Sequence[Row]):
-        self.rows = [r for r in rows if r.event.lat is not None]
-        self.redraw()
-
-    # -- projection ----------------------------------------------------
-    def _bounds(self):
-        lats = [config.HOME_LAT] + [r.event.lat for r in self.rows]
-        lons = [config.HOME_LON] + [r.event.lon for r in self.rows]
-        pad = 1.2
-        return (min(lats) - pad, max(lats) + pad,
-                min(lons) - pad, max(lons) + pad)
-
-    def redraw(self):
-        c = self.canvas
-        c.delete("all")
-        self._points = []
-        width, height = c.winfo_width(), c.winfo_height()
-        if width < 40 or height < 40:
-            return
-        if not self.rows:
-            c.create_text(width / 2, height / 2,
-                          text="No located events yet — run a scrape, or load "
-                               "a saved results file.",
-                          fill=t.FG_DIM, font=t.UI_SMALL)
-            return
-
-        lat0, lat1, lon0, lon1 = self._bounds()
-        mid_lat = (lat0 + lat1) / 2
-        squeeze = max(0.2, math.cos(math.radians(mid_lat)))
-        margin = 28
-        span_x = (lon1 - lon0) * squeeze
-        span_y = lat1 - lat0
-        scale = min((width - 2 * margin) / span_x, (height - 2 * margin) / span_y)
-        off_x = (width - span_x * scale) / 2
-        off_y = (height - span_y * scale) / 2
-
-        def project(lat: float, lon: float) -> tuple[float, float]:
-            return (off_x + (lon - lon0) * squeeze * scale,
-                    off_y + (lat1 - lat) * scale)
-
-        # graticule
-        for lon in range(int(lon0), int(lon1) + 1, 5):
-            x, _ = project(lat0, lon)
-            c.create_line(x, 0, x, height, fill="#15214a")
-        for lat in range(int(lat0), int(lat1) + 1, 3):
-            _, y = project(lat, lon0)
-            c.create_line(0, y, width, y, fill="#15214a")
-
-        # drive-time rings, in straight-line miles the model would allow
-        hx, hy = project(config.HOME_LAT, config.HOME_LON)
-        for hours, color in ((5, "#2b4a8a"), (10, "#2b6a5a"), (15, "#6a4a2b")):
-            miles = hours * config.AVG_MPH / config.ROAD_CIRCUITY
-            radius = miles / MILES_PER_DEGREE * scale
-            c.create_oval(hx - radius, hy - radius, hx + radius, hy + radius,
-                          outline=color, dash=(3, 4))
-            c.create_text(hx, hy - radius + 10, text=f"{hours} h",
-                          fill=color, font=t.UI_TINY)
-
-        for row in sorted(self.rows, key=lambda r: r.get("overall") or 0):
-            x, y = project(row.event.lat, row.event.lon)
-            score = row.get("overall") or 0
-            attendance = row.get("attendance") or 0
-            radius = 3 + min(7.0, math.sqrt(max(attendance, 1)) / 90)
-            color = t.GREEN if score >= 60 else (t.AMBER if score >= 30 else t.FG_DIM)
-            c.create_oval(x - radius, y - radius, x + radius, y + radius,
-                          fill=color, outline="#0a1226")
-            self._points.append((x, y, row))
-
-        icons.draw(c, "pin", hx - 9, hy - 20, 20, t.ACCENT_TEXT, 1.8)
-        c.create_text(hx, hy + 6, text=config.HOME_NAME, fill=t.ACCENT_TEXT,
-                      font=t.UI_TINY_BOLD, anchor="n")
-
-        legend = [("Strong score", t.GREEN), ("Middling", t.AMBER),
-                  ("Weak / unprofitable", t.FG_DIM)]
-        for index, (label, color) in enumerate(legend):
-            y = height - 18 - index * 16
-            c.create_oval(16, y - 4, 24, y + 4, fill=color, outline="")
-            c.create_text(32, y, text=label, fill=t.FG_MUTED, font=t.UI_TINY,
-                          anchor="w")
-        c.create_text(width - 14, height - 14,
-                      text=f"{len(self.rows):,} located events · dot size = attendance",
-                      fill=t.FG_DIM, font=t.UI_TINY, anchor="se")
-
-    # -- interaction ---------------------------------------------------
-    def _nearest(self, event) -> Row | None:
-        best, best_distance = None, 12.0
-        for x, y, row in self._points:
-            distance = math.hypot(event.x - x, event.y - y)
-            if distance < best_distance:
-                best, best_distance = row, distance
-        return best
-
-    def _hover(self, event):
-        row = self._nearest(event)
-        if self._tip is not None:
-            self.canvas.delete(self._tip)
-            self._tip = None
-        self.canvas.configure(cursor="hand2" if row else "arrow")
-        if row is None:
-            return
-        text = (f"{row.event.name}\n{row.event.city}, {row.event.state} · "
-                f"{row.text('dates')}\nScore {row.text('overall')} · "
-                f"profit {format_value('money', row.get('est_profit'))}")
-        self._tip = self.canvas.create_text(
-            event.x + 12, event.y - 12, text=text, fill=t.FG,
-            font=t.UI_TINY, anchor="nw", justify="left",
-        )
-        box = self.canvas.bbox(self._tip)
-        if box:
-            back = self.canvas.create_rectangle(
-                box[0] - 6, box[1] - 4, box[2] + 6, box[3] + 4,
-                fill=t.BG_POPUP, outline=t.BORDER)
-            self.canvas.tag_lower(back, self._tip)
-            self._tip = self.canvas.create_text(
-                event.x + 12, event.y - 12, text=text, fill=t.FG,
-                font=t.UI_TINY, anchor="nw", justify="left")
-
-    def _click(self, event):
-        row = self._nearest(event)
-        if row is not None and self.on_select:
-            self.on_select(row)
+# The Map tab lives in its own module; re-exported here for app.py.
+from .mapview import MapPanel  # noqa: E402,F401
 
 
 # ---------------------------------------------------------------------------
