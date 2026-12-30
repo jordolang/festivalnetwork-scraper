@@ -16,8 +16,10 @@ Two rules keep it responsive:
 
 from __future__ import annotations
 
+import calendar
 import json
 import queue
+import re
 import threading
 import tkinter as tk
 import webbrowser
@@ -584,6 +586,9 @@ class ScraperWindow(tk.Tk):
                              on_change=lambda _v: self._refresh_soon(),
                              width=110, bg=bg)
         self.date_to.pack(side="left", fill="x", expand=True)
+        for field in (self.date_from, self.date_to):
+            field.entry.bind("<FocusOut>",
+                             lambda _e, f=field: self._tidy_date(f), add="+")
 
         self._label(body, "Attendance", top=14)
         low, high = ATTENDANCE_RANGE
@@ -621,6 +626,13 @@ class ScraperWindow(tk.Tk):
         self._advanced_open = False
         self._build_advanced(self.advanced, pad)
         self._set_advanced(False)
+
+    def _tidy_date(self, field: Field):
+        """Rewrite a typed date in the field's own format, so a day past the
+        month's end (Apr 31) shows as the date the filter really uses."""
+        parsed = _parse_date(field.get())
+        if parsed and field.get() != parsed.strftime(DATE_FORMAT):
+            field.set(parsed.strftime(DATE_FORMAT))
 
     def _toggle(self, parent, text: str, value: bool) -> Toggle:
         toggle = Toggle(parent, text, value, lambda _v: self._refresh(),
@@ -2527,13 +2539,29 @@ def _parse_date(text: str) -> date | None:
     text = (text or "").strip()
     if not text:
         return None
-    for fmt in ("%b %d, %Y", "%m/%d/%Y", "%Y-%m-%d", "%m/%d/%y", "%d %b %Y",
-                "%b %d %Y", "%B %d, %Y"):
+    for fmt in _DATE_FORMATS:
         try:
             return datetime.strptime(text, fmt).date()
         except ValueError:
             continue
+    # A day past the end of its month ("Apr 31, 2027", "2/30/2027") used to
+    # parse as nothing, which silently dropped that end of the date filter.
+    # Read it as the month's last day instead.
+    match = re.fullmatch(r"(.*?)\b(29|30|31)\b(.*)", text)
+    if match:
+        head, day, tail = match.groups()
+        for fmt in _DATE_FORMATS:
+            try:
+                first = datetime.strptime(f"{head}01{tail}", fmt).date()
+            except ValueError:
+                continue
+            last = calendar.monthrange(first.year, first.month)[1]
+            return first.replace(day=min(int(day), last))
     return None
+
+
+_DATE_FORMATS = ("%b %d, %Y", "%m/%d/%Y", "%Y-%m-%d", "%m/%d/%y", "%d %b %Y",
+                 "%b %d %Y", "%B %d, %Y")
 
 
 def _parse_int(text: str) -> int | None:

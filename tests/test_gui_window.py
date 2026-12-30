@@ -718,3 +718,39 @@ def test_reload_profile_fills_the_login_and_sales_fields(window, tmp_path,
         if previous is not None:
             monkeypatch.setenv(business.ENV_BUSINESS_FILE, previous)
         importlib.reload(config)
+
+
+def test_the_event_type_more_chip_opens_the_type_list(window):
+    """Clicking '+ More' under Event Type has to leave its list open.
+
+    The list belongs to the dropdown, so the popups' global click handler
+    used to see a click outside its owner and close it straight away.
+    """
+    from fnscraper.gui import controls
+
+    window.geometry("1672x941")
+    window.update()
+    window.sorted_by.open()           # any earlier popup arms the handler
+    window.update()
+    controls._close_active()
+    more = window.type_chips._chips[-1]
+    more.event_generate("<Button-1>", x=5, y=5)
+    window.update()
+    popup = controls._active_popup
+    assert popup is not None and popup.winfo_exists()
+    assert popup.owner is window.event_type
+    controls._close_active()
+
+
+def test_a_day_past_the_month_end_still_bounds_the_dates(window):
+    from datetime import date
+
+    from fnscraper.gui import app as app_module
+
+    assert app_module._parse_date("Apr 31, 2027") == date(2027, 4, 30)
+    assert app_module._parse_date("2/30/2027") == date(2027, 2, 28)
+    assert app_module._parse_date("Apr 32, 2027") is None
+    window.date_to.set("Apr 31, 2027")
+    window._tidy_date(window.date_to)
+    assert window.date_to.get() == "Apr 30, 2027"
+    assert window.filters().date_to == date(2027, 4, 30)
