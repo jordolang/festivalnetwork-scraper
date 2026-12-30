@@ -277,3 +277,14 @@ def test_installed_app_keeps_the_profile_with_its_settings(tmp_path, monkeypatch
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(paths, "config_dir", lambda: tmp_path / "cfg")
     assert business.business_path() == tmp_path / "cfg" / "business.json"
+
+
+def test_advanced_null_keeps_a_numeric_default(cfg):
+    business.apply(cfg, {"advanced": {"MPG": None, "CAPTURE_RATE": 0.007}})
+    assert cfg.MPG is not None
+    assert cfg.CAPTURE_RATE == 0.007
+
+
+def test_advanced_null_switches_off_a_nullable_cap(cfg):
+    business.apply(cfg, {"advanced": {"MAX_DAILY_TRANSACTIONS": None}})
+    assert cfg.MAX_DAILY_TRANSACTIONS is None
