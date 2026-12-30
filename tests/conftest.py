@@ -18,6 +18,9 @@ import pytest
 
 from fnscraper import business, config
 
+# The Map tab fetches map tiles from the internet; the suite never should.
+os.environ.setdefault("FNSCRAPER_MAP_OFFLINE", "1")
+
 _ABSENT = os.path.join(tempfile.gettempdir(), "fnscraper-tests-no-business.json")
 
 

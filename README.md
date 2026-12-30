@@ -100,8 +100,11 @@ requests, which slow stages to run). On a narrow window the filter column
 folds away; the filter button above the table brings it back.
 
 **Seven tabs**: *Overview* (headline cards, the ranked table and the detail
-pane), *Table* (every column the scraper fills in), *Map* (each show plotted
-against home, with 5/10/15-hour drive rings), *Calendar*, *Charts*,
+pane), *Table* (every column the scraper fills in), *Map* (a real street map
+you can drag and zoom, with every show pinned against home and 5/10/15-hour
+drive rings; pick *Streets* or *Dark* map tiles, or *Outline* for built-in
+state lines that need no internet — tiles you have seen are cached for
+offline use), *Calendar*, *Charts*,
 *Pipeline* (a board of the shows you are working, from lead to booked, plus
 an outreach list) and *Export*. Star a row to save it; *Add to Pipeline* and
 *Email Promoter* in the detail pane feed the pipeline.
