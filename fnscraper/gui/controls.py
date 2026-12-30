@@ -980,7 +980,13 @@ class ChipBox(tk.Frame):
             self._chips.append(self._chip(
                 label, True, lambda _c, k=key: self.on_remove(k)))
         if self.on_more is not None:
-            self._chips.append(self._chip(self.more_text, False, self.on_more))
+            # Run the action after the click has finished.  The action
+            # usually opens a popup owned by another widget, and the
+            # popups' global click handler, which runs after this chip's
+            # own binding, would otherwise close it again at once.
+            self._chips.append(self._chip(
+                self.more_text, False,
+                lambda chip: self.after_idle(self.on_more, chip)))
         self._last_width = 0
         self._layout()
 
